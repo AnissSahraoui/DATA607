@@ -449,7 +449,7 @@ results |>
          measure = factor(measure, c("Precision", "Recall", "False positive rate"))) |>
   ggplot(aes(set, value, fill = model)) +
   geom_col(position = "dodge") +
-  facet_wrap(~measure) +
+  facet_wrap(~measure, scales = "free_y") +
   scale_y_continuous(labels = scales::percent) +
   labs(x = NULL, y = NULL, fill = NULL,
        title = "Recall drops on the later collection; false positives do not rise") +

@@ -46,3 +46,8 @@ Requires R with `tidyverse`, `tidytext`, `glmnet`, `Matrix`, and Quarto.
 ```bash
 quarto render spam_classification.qmd
 ```
+
+## Links
+
+- RPubs: https://rpubs.com/benadam0/spam-classification
+- GitHub: https://github.com/AnissSahraoui/DATA607/tree/main/Week13

@@ -56,3 +56,9 @@ quarto render spam_classification.qmd
 
 See [`tidyverse_extend/`](tidyverse_extend/): an extension of Anastasiia G's international tourism
 vignette, submitted as [PR #45](https://github.com/acatlin/FALL2026TIDYVERSE/pull/45).
+
+## Data Science in Context
+
+See [`data_science_in_context/`](data_science_in_context/): a presentation on model drift, with an R
+example that measures drift in the Project 4 spam filter.
+Slides: https://rpubs.com/benadam0/model-drift

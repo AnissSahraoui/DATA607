@@ -1,0 +1,224 @@
+---
+title: "When the Data Moves"
+subtitle: "Catching model drift before it costs you"
+author: "Aniss Sahraoui"
+date: last-modified
+date-format: "MMMM YYYY"
+institute: "DATA 607 · Data Science in Context"
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    transition: fade
+    embed-resources: true
+    footer: "Aniss Sahraoui · When the Data Moves"
+    code-overflow: wrap
+    highlight-style: github
+    css: style.css
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+library(tidyverse)
+library(scales)
+
+# One row per email, built by make_scores.R from the Project 4 spam filter
+scores <- read_csv("scores.csv", show_col_types = FALSE)
+training <- filter(scores, set == "training")
+held_out <- filter(scores, set == "held-out test")
+later    <- filter(scores, set == "later collection")
+
+recall <- function(df) mean(df$score[df$label == "spam"] >= 0.5)
+pct <- label_percent(accuracy = 0.1)
+```
+
+## A model that passed its test {.smaller}
+
+:::: {.columns}
+::: {.column width="50%"}
+**Project 4 spam filter** (lasso regression)
+
+- Held-out test emails: **`r pct(recall(held_out))`** of spam caught
+- Accuracy **96.7%**, only **1.5%** of real email flagged
+- Ready to deploy?
+:::
+::: {.column width="50%"}
+**Same filter, second collection** of the same public corpus
+
+- Only **`r pct(recall(later))`** of spam caught
+- **275** spam emails let through
+- Nothing in the code changed. The **data** did.
+:::
+::::
+
+::: {.callout-note appearance="minimal"}
+A test score is a snapshot. The world a model runs in keeps moving.
+:::
+
+
+## Three ways the data moves
+
+| Type | What changes | Example from the spam filter |
+|:--|:--|:--|
+| **Covariate shift** | The inputs, P(X) | More HTML email, more exclamation marks |
+| **Label shift** | The mix of outcomes, P(Y) | Spam went from 15% to `r pct(mean(later$label == "spam"))` of emails |
+| **Concept drift** | What the inputs mean, P(Y given X) | A phrase that was harmless becomes a spam trick |
+
+<br>
+
+> Shift only matters when it hurts performance, but you often learn about performance **last**: labels arrive late, or never.
+
+
+## Why businesses care {.smaller}
+
+:::: {.columns}
+::: {.column width="50%"}
+**Zillow Offers, 2021**
+
+- Pricing models bought homes to resell
+- Q3 2021: **$304 million** inventory write-down
+- Program shut down; about **25%** of staff cut
+- CEO: forecasting home prices was far more unpredictable than expected
+
+**Pandemic, 2020**
+
+- Retail, inventory and fraud models trained on "normal" behavior started to misfire
+- Companies put humans back in the loop
+:::
+::: {.column width="50%"}
+**Where monitoring is routine**
+
+- **Credit scoring:** the population stability index (PSI) is a standard check that today's applicants still look like the ones the model was built on
+- **Fraud and spam:** the other side adapts on purpose, so drift is built in
+- **Demand forecasting:** prices, seasons and promotions move the target
+
+**The cost** is silent: a drifting model doesn't crash, it just makes worse decisions.
+:::
+::::
+
+
+## R example: a population stability index {.smaller}
+
+PSI compares how a variable is spread across bins **then** versus **now**.
+
+```{r psi-function}
+#| echo: true
+psi <- function(expected, actual, bins = 10) {
+  # bin edges from the reference data (deciles)
+  cuts <- unique(quantile(expected, seq(0, 1, length.out = bins + 1)))
+  cuts[c(1, length(cuts))] <- c(-Inf, Inf)
+  e <- tabulate(cut(expected, cuts), length(cuts) - 1) / length(expected)
+  a <- tabulate(cut(actual,   cuts), length(cuts) - 1) / length(actual)
+  e <- pmax(e, 1e-4); a <- pmax(a, 1e-4)   # avoid log(0)
+  sum((a - e) * log(a / e))
+}
+
+psi(training$n_exclaim, later$n_exclaim)
+```
+
+Common rule of thumb: **below 0.1** stable · **0.1 to 0.25** watch · **above 0.25** act
+
+
+## The alarm rings before the labels arrive
+
+```{r psi-chart}
+#| fig-width: 10
+#| fig-height: 4.6
+signals <- tribble(
+  ~signal,                 ~reference,          ~variable,
+  "Share of CAPITALS",     "training",          "cap_share",
+  "Exclamation marks",     "training",          "n_exclaim",
+  "Number of links",       "training",          "n_urls",
+  "Model's spam score",    "held-out test",     "score"
+)
+reference_data <- list("training" = training, "held-out test" = held_out)
+
+psi_table <- signals |>
+  mutate(
+    `Held-out test (same source)` = map2_dbl(reference, variable, \(r, v)
+      if (r == "held-out test") 0 else psi(reference_data[[r]][[v]], held_out[[v]])),
+    `Later collection` = map2_dbl(reference, variable, \(r, v)
+      psi(reference_data[[r]][[v]], later[[v]]))
+  ) |>
+  pivot_longer(c(`Held-out test (same source)`, `Later collection`),
+               names_to = "compared", values_to = "psi") |>
+  filter(!(variable == "score" & compared == "Held-out test (same source)")) |>
+  mutate(signal = fct_rev(fct_inorder(signal)))
+
+ggplot(psi_table, aes(psi, signal, fill = compared)) +
+  annotate("rect", xmin = 0.1, xmax = 0.25, ymin = -Inf, ymax = Inf, fill = "#fdf2d0") +
+  annotate("rect", xmin = 0.25, xmax = Inf, ymin = -Inf, ymax = Inf, fill = "#fbe0dc") +
+  geom_col(position = position_dodge(width = 0.75, preserve = "single"), width = 0.7) +
+  geom_text(aes(label = number(psi, accuracy = 0.01)),
+            position = position_dodge(width = 0.75, preserve = "single"),
+            hjust = -0.15, size = 4.5) +
+  annotate("text", x = c(0.05, 0.175, 0.375), y = 4.85,
+           label = c("stable", "watch", "act"), colour = "grey35", size = 4.5) +
+  scale_fill_manual(values = c("#9aa5b1", "#2c6e9b")) +
+  scale_y_discrete(expand = expansion(add = c(0.6, 1))) +
+  scale_x_continuous(limits = c(0, 0.5), expand = expansion(mult = c(0, 0.02))) +
+  labs(x = "Population stability index (higher = more change)", y = NULL, fill = NULL) +
+  theme_minimal(base_size = 16) +
+  theme(legend.position = "top", panel.grid.major.y = element_blank())
+```
+
+::: {.smaller}
+Share flagged as spam: **`r pct(mean(held_out$score >= 0.5))`** on the test set vs **`r pct(mean(later$score >= 0.5))`** on the later collection. No labels needed to see that.
+:::
+
+
+## What to do about it {.smaller}
+
+:::: {.columns}
+::: {.column width="55%"}
+**A monitoring checklist**
+
+1. **Inputs:** PSI on key features every week
+2. **Outputs:** score distribution and share flagged, no labels needed
+3. **Performance:** recall and false positives as labels arrive
+4. **Triggers:** decide in advance which number means retrain
+5. **Retrain and compare:** new model must beat the old one on recent data
+:::
+::: {.column width="45%"}
+**Did retraining help the spam filter?**
+
+```{r retrain}
+tibble(
+  Model = c("Trained on first collection", "Retrained with half the later emails"),
+  `Spam caught (other half)` = c("79.1%", "94.2%")
+) |> knitr::kable(align = "lr")
+```
+
+<br>
+
+Retraining fixed most of the gap, but only because the drift was **noticed**.
+:::
+::::
+
+
+## Learning path {.smaller}
+
+| Step | Resource | Why |
+|:--:|:--|:--|
+| 1 | Chip Huyen, [*Data Distribution Shifts and Monitoring*](https://huyenchip.com/2022/02/07/data-distribution-shifts-and-monitoring.html) (free post; chapter 8 of *Designing Machine Learning Systems*, O'Reilly 2022) | Best plain-language start |
+| 2 | Moreno-Torres et al. (2012), "A unifying view on dataset shift in classification," *Pattern Recognition* | Clear definitions of each type |
+| 3 | Gama et al. (2014), "A survey on concept drift adaptation," *ACM Computing Surveys* | Detection and adaptation methods |
+| 4 | Rabanser, Günnemann & Lipton (2019), "Failing Loudly," NeurIPS | Which drift tests actually work |
+| 5 | Breck et al. (2017), "The ML Test Score," IEEE Big Data | Production checklist, incl. monitoring |
+| 6 | [vetiver for R: model monitoring](https://vetiver.posit.co/get-started/monitor.html) | Hands-on: track metrics over time in R |
+
+
+## Takeaways
+
+1. A model's test score describes **the past**. Production data keeps moving.
+2. Drift costs money **silently**: Zillow, pandemic forecasting, missed spam.
+3. You can watch inputs and outputs **without labels**: ten lines of R for PSI.
+4. Decide your **retraining trigger** before you need it.
+
+<br>
+
+**Slides and code:** [GitHub: AnissSahraoui/DATA607, folder Week13/data_science_in_context](https://github.com/AnissSahraoui/DATA607/tree/main/Week13/data_science_in_context)
+

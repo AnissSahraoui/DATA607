@@ -1,0 +1,17 @@
+.reveal h2 {
+  color: #1f4e6e;
+}
+.reveal table {
+  font-size: 0.85em;
+}
+.reveal .slide-number {
+  font-size: 0.6em;
+}
+.reveal .footer {
+  font-size: 0.5em;
+}
+.reveal blockquote {
+  width: 90%;
+  font-size: 0.85em;
+  border-left: 4px solid #2c6e9b;
+}

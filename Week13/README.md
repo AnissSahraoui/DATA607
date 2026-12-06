@@ -51,3 +51,8 @@ quarto render spam_classification.qmd
 
 - RPubs: https://rpubs.com/benadam0/spam-classification
 - GitHub: https://github.com/AnissSahraoui/DATA607/tree/main/Week13
+
+## TidyVerse EXTEND
+
+See [`tidyverse_extend/`](tidyverse_extend/): an extension of Anastasiia G's international tourism
+vignette, submitted as [PR #45](https://github.com/acatlin/FALL2026TIDYVERSE/pull/45).

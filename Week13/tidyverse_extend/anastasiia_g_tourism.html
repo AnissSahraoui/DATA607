@@ -1,0 +1,974 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.8.27">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="author" content="Anastasiia Gmyrina">
+
+<title>TidyVerse CREATE assignment</title>
+<style>
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="anastasiia_g_tourism_files/libs/clipboard/clipboard.min.js"></script>
+<script src="anastasiia_g_tourism_files/libs/quarto-html/quarto.js" type="module"></script>
+<script src="anastasiia_g_tourism_files/libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="anastasiia_g_tourism_files/libs/quarto-html/axe/axe-check.js" type="module"></script>
+<script src="anastasiia_g_tourism_files/libs/quarto-html/popper.min.js"></script>
+<script src="anastasiia_g_tourism_files/libs/quarto-html/tippy.umd.min.js"></script>
+<script src="anastasiia_g_tourism_files/libs/quarto-html/anchor.min.js"></script>
+<link href="anastasiia_g_tourism_files/libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="anastasiia_g_tourism_files/libs/quarto-html/quarto-syntax-highlighting-ed96de9b727972fe78a7b5d16c58bf87.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="anastasiia_g_tourism_files/libs/bootstrap/bootstrap.min.js"></script>
+<link href="anastasiia_g_tourism_files/libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="anastasiia_g_tourism_files/libs/bootstrap/bootstrap-d6a003b94517c951b2d65075d42fb01b.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+
+
+</head>
+
+<body class="fullcontent quarto-light">
+
+<div id="quarto-content" class="page-columns page-rows-contents page-layout-article">
+
+<main class="content" id="quarto-document-content">
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<h1 class="title">TidyVerse CREATE assignment</h1>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    <div>
+    <div class="quarto-title-meta-heading">Author</div>
+    <div class="quarto-title-meta-contents">
+             <p>Anastasiia Gmyrina </p>
+          </div>
+  </div>
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="introduction" class="level2">
+<h2 class="anchored" data-anchor-id="introduction">Introduction</h2>
+<p>International tourism has changed significantly in recent years, especially following the COVID-19 pandemic. Some destinations have recovered faster than others, while travel patterns continue to evolve. In this vignette, I will use three Tidyverse packages—dplyr, tidyr, and ggplot2—to explore international tourism trends.</p>
+</section>
+<section id="data-source" class="level2">
+<h2 class="anchored" data-anchor-id="data-source">Data Source</h2>
+<p>The data comes from Our World in Data, using international tourist arrival statistics from UN Tourism.</p>
+<p>Source: <a href="https://ourworldindata.org/grapher/international-tourist-trips" class="uri">https://ourworldindata.org/grapher/international-tourist-trips</a></p>
+<section id="data-loading" class="level3">
+<h3 class="anchored" data-anchor-id="data-loading">Data loading</h3>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(tidyverse)</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>tourism <span class="ot">&lt;-</span> <span class="fu">read_csv</span>(</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  <span class="st">"https://ourworldindata.org/grapher/international-tourist-trips.csv"</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a><span class="fu">glimpse</span>(tourism)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>Rows: 5,241
+Columns: 5
+$ Entity                             &lt;chr&gt; "Albania", "Albania", "Albania", "A…
+$ Code                               &lt;chr&gt; "ALB", "ALB", "ALB", "ALB", "ALB", …
+$ Year                               &lt;dbl&gt; 2007, 2008, 2009, 2010, 2011, 2012,…
+$ `Arrivals of tourists from abroad` &lt;dbl&gt; 1062000, 1247000, 1711000, 2191000,…
+$ `World region according to OWID`   &lt;chr&gt; "Europe", "Europe", "Europe", "Euro…</code></pre>
+</div>
+</div>
+</section>
+<section id="filtering-and-renaming-with-dplyr" class="level3">
+<h3 class="anchored" data-anchor-id="filtering-and-renaming-with-dplyr">Filtering and Renaming with <code>dplyr</code></h3>
+<p>The <code>dplyr</code> package helps us manipulate datasets using readable functions.</p>
+<p>In this example, we will use:</p>
+<ul>
+<li><p><strong><code>filter()</code></strong> to select specific countries and years.</p></li>
+<li><p><strong><code>rename()</code></strong> to simplify column names.</p></li>
+<li><p><strong><code>head()</code></strong> to display first 6 rows.</p></li>
+</ul>
+<p>We will focus on ten countries between 2019 and 2024 to compare international tourism trends before, during, and after the pandemic.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Filter the dataset to include selected countries and years</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>tourism_selected <span class="ot">&lt;-</span> tourism <span class="sc">%&gt;%</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    Entity <span class="sc">%in%</span> <span class="fu">c</span>(</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>      <span class="st">"Spain"</span>, <span class="st">"United States"</span>, <span class="st">"Italy"</span>, <span class="st">"Mexico"</span>,</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>      <span class="st">"United Kingdom"</span>, <span class="st">"Germany"</span>, <span class="st">"Portugal"</span>,</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>      <span class="st">"Canada"</span>, <span class="st">"Singapore"</span>, <span class="st">"Brazil"</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    ),</span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    <span class="fu">between</span>(Year, <span class="dv">2019</span>, <span class="dv">2024</span>)</span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">%&gt;%</span></span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>  </span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Rename columns for easier reference</span></span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">rename</span>(</span>
+<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a>    <span class="at">Country =</span> Entity,</span>
+<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a>    <span class="at">Arrivals =</span> <span class="st">`</span><span class="at">Arrivals of tourists from abroad</span><span class="st">`</span></span>
+<span id="cb3-16"><a href="#cb3-16" aria-hidden="true" tabindex="-1"></a>  )</span>
+<span id="cb3-17"><a href="#cb3-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-18"><a href="#cb3-18" aria-hidden="true" tabindex="-1"></a><span class="co">#  Display the first 6 rows of the filtered dataset</span></span>
+<span id="cb3-19"><a href="#cb3-19" aria-hidden="true" tabindex="-1"></a><span class="fu">head</span>(tourism_selected)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code># A tibble: 6 × 5
+  Country Code   Year Arrivals `World region according to OWID`
+  &lt;chr&gt;   &lt;chr&gt; &lt;dbl&gt;    &lt;dbl&gt; &lt;chr&gt;                           
+1 Brazil  BRA    2019  6353000 South America                   
+2 Brazil  BRA    2020  2146435 South America                   
+3 Brazil  BRA    2021   745871 South America                   
+4 Brazil  BRA    2022  3630031 South America                   
+5 Brazil  BRA    2023  5908341 South America                   
+6 Brazil  BRA    2024  6773619 South America                   </code></pre>
+</div>
+</div>
+</section>
+<section id="summarizing-tourism-data-with-dplyr" class="level3">
+<h3 class="anchored" data-anchor-id="summarizing-tourism-data-with-dplyr">Summarizing Tourism Data with <code>dplyr</code></h3>
+<p>The <code>group_by()</code> function organizes the data into groups, while <code>summarise()</code> calculates a summary value for each group. In this example, we will calculate total tourist arrivals for each country in 2019 and 2024.</p>
+<p>We will also use <code>arrange()</code> with <code>desc()</code> to sort the results from the highest to the lowest number of arrivals.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Calculate tourist arrivals by country and year</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>tourism_summary <span class="ot">&lt;-</span> tourism_selected <span class="sc">%&gt;%</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(Year <span class="sc">%in%</span> <span class="fu">c</span>(<span class="dv">2019</span>, <span class="dv">2024</span>)) <span class="sc">%&gt;%</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(Country, Year) <span class="sc">%&gt;%</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">summarise</span>(</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>    <span class="at">Total_Arrivals =</span> <span class="fu">sum</span>(Arrivals, <span class="at">na.rm =</span> <span class="cn">TRUE</span>),</span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    <span class="at">.groups =</span> <span class="st">"drop"</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">%&gt;%</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(<span class="fu">desc</span>(Total_Arrivals))</span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a><span class="co"># Display the results</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a><span class="fu">head</span>(tourism_summary)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code># A tibble: 6 × 3
+  Country        Year Total_Arrivals
+  &lt;chr&gt;         &lt;dbl&gt;          &lt;dbl&gt;
+1 Spain          2024       93759300
+2 Spain          2019       83509000
+3 United States  2019       79442000
+4 United States  2024       72390320
+5 Italy          2019       64513000
+6 Italy          2024       57725000</code></pre>
+</div>
+</div>
+</section>
+<section id="reshaping-data-with-pivot_wider" class="level3">
+<h3 class="anchored" data-anchor-id="reshaping-data-with-pivot_wider">Reshaping Data with <code>pivot_wider()</code></h3>
+<p>One useful function is <code>pivot_wider()</code>, which converts values from rows into separate columns.</p>
+<p>Currently, each country has a separate row for 2019 and 2024. We will use <code>pivot_wider()</code> to create one row per country, with tourist arrivals for each year displayed side by side.</p>
+<p>We will then use <code>mutate()</code> from <code>dplyr</code> to calculate the percentage change in tourist arrivals between 2019 and 2024.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Reshape the data from long to wide format</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>tourism_wide <span class="ot">&lt;-</span> tourism_summary <span class="sc">%&gt;%</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>  </span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Create separate columns for 2019 and 2024</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">pivot_wider</span>(</span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    <span class="at">names_from =</span> Year,</span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    <span class="at">values_from =</span> Total_Arrivals,</span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    <span class="at">names_prefix =</span> <span class="st">"Year_"</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">%&gt;%</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>  </span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Calculate the percentage change from 2019 to 2024</span></span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(</span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a>    <span class="at">Percent_Change =</span> <span class="fu">round</span>(</span>
+<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a>      (Year_2024 <span class="sc">-</span> Year_2019) <span class="sc">/</span> Year_2019 <span class="sc">*</span> <span class="dv">100</span>, <span class="dv">1</span></span>
+<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>    )</span>
+<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">%&gt;%</span></span>
+<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>  </span>
+<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Sort countries by percentage change</span></span>
+<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(<span class="fu">desc</span>(Percent_Change))</span>
+<span id="cb7-20"><a href="#cb7-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-21"><a href="#cb7-21" aria-hidden="true" tabindex="-1"></a><span class="co"># Display the results</span></span>
+<span id="cb7-22"><a href="#cb7-22" aria-hidden="true" tabindex="-1"></a>tourism_wide</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code># A tibble: 10 × 4
+   Country        Year_2024 Year_2019 Percent_Change
+   &lt;chr&gt;              &lt;dbl&gt;     &lt;dbl&gt;          &lt;dbl&gt;
+ 1 Portugal        28970000  17283000           67.6
+ 2 Spain           93759300  83509000           12.3
+ 3 Brazil           6773619   6353000            6.6
+ 4 Mexico          45038750  45024000            0  
+ 5 United Kingdom  38229570  39418000           -3  
+ 6 Germany         37420000  39563000           -5.4
+ 7 United States   72390320  79442000           -8.9
+ 8 Canada          19913000  22145000          -10.1
+ 9 Italy           57725000  64513000          -10.5
+10 Singapore       13025000  15119000          -13.9</code></pre>
+</div>
+</div>
+</section>
+</section>
+<section id="visualizing-tourism-recovery-with-ggplot2" class="level2">
+<h2 class="anchored" data-anchor-id="visualizing-tourism-recovery-with-ggplot2">Visualizing Tourism Recovery with ggplot2</h2>
+<p>The <code>ggplot2</code> package allows us to create visualizations using layers. We start with <code>ggplot()</code> to define our dataset and variables, then add geometric elements such as bars, points, or lines.</p>
+<p>In this example, we will create a bar chart to compare the percentage change in international tourist arrivals between 2019 and 2024.</p>
+<p>We will use:</p>
+<ul>
+<li><p><code>ggplot()</code> to initialize the chart.</p></li>
+<li><p><code>aes()</code> to map variables to the axes.</p></li>
+<li><p><code>geom_col()</code> to create bars using our calculated values.</p></li>
+<li><p><code>coord_flip()</code> to make the bars horizontal.</p></li>
+<li><p><code>labs()</code> to add a title and axis labels.</p></li>
+<li><p><code>theme_minimal()</code> to apply a clean visual style.</p></li>
+</ul>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>  tourism_wide,</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">aes</span>(<span class="at">x =</span> <span class="fu">reorder</span>(Country, Percent_Change),</span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>      <span class="at">y =</span> Percent_Change)</span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>) <span class="sc">+</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Create horizontal bars</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_col</span>(<span class="at">fill =</span> <span class="st">"steelblue"</span>) <span class="sc">+</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>  </span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Add percentage labels outside the bars</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_text</span>(</span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a>    <span class="fu">aes</span>(</span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>      <span class="at">label =</span> <span class="fu">paste0</span>(Percent_Change, <span class="st">"%"</span>),</span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a>      <span class="at">hjust =</span> <span class="fu">ifelse</span>(Percent_Change <span class="sc">&gt;=</span> <span class="dv">0</span>, <span class="sc">-</span><span class="fl">0.2</span>, <span class="fl">1.2</span>)</span>
+<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a>    ),</span>
+<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a>    <span class="at">size =</span> <span class="fl">3.5</span></span>
+<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
+<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a>  </span>
+<span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Make bars horizontal</span></span>
+<span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a>  <span class="fu">coord_flip</span>() <span class="sc">+</span></span>
+<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a>  </span>
+<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Add extra space for data labels</span></span>
+<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_y_continuous</span>(<span class="at">limits =</span> <span class="fu">c</span>(<span class="sc">-</span><span class="dv">25</span>, <span class="dv">85</span>)) <span class="sc">+</span></span>
+<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a>  </span>
+<span id="cb9-24"><a href="#cb9-24" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Add titles and labels</span></span>
+<span id="cb9-25"><a href="#cb9-25" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(</span>
+<span id="cb9-26"><a href="#cb9-26" aria-hidden="true" tabindex="-1"></a>    <span class="at">title =</span> <span class="st">"Change in International Tourist Arrivals (2019–2024)"</span>,</span>
+<span id="cb9-27"><a href="#cb9-27" aria-hidden="true" tabindex="-1"></a>    <span class="at">x =</span> <span class="st">"Country"</span>,</span>
+<span id="cb9-28"><a href="#cb9-28" aria-hidden="true" tabindex="-1"></a>    <span class="at">y =</span> <span class="st">"Percentage Change (%)"</span></span>
+<span id="cb9-29"><a href="#cb9-29" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
+<span id="cb9-30"><a href="#cb9-30" aria-hidden="true" tabindex="-1"></a>  </span>
+<span id="cb9-31"><a href="#cb9-31" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_minimal</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div>
+<figure class="figure">
+<p><img src="anastasiia_g_tourism_files/figure-html/unnamed-chunk-5-1.png" class="img-fluid figure-img" width="672"></p>
+</figure>
+</div>
+</div>
+</div>
+<p>The chart shows how international tourist arrivals changed between 2019 and 2024 across ten selected countries. Portugal had the largest increase at 67.6%, followed by Spain at 12.3%. Mexico remained almost unchanged, while several countries had not yet returned to their 2019 levels. Singapore experienced the largest decrease at 13.9%.</p>
+<p>This example demonstrates how <code>ggplot2</code> can turn a summary table into a visualization that makes comparisons easier. By combining <code>geom_col()</code>, <code>geom_text()</code>, and <code>coord_flip()</code>, we created a horizontal bar chart with percentage labels that clearly highlights differences between countries.</p>
+<section id="conclusion" class="level3">
+<h3 class="anchored" data-anchor-id="conclusion">Conclusion</h3>
+<p>In this vignette, I demonstrated how three Tidyverse packages can be used together to explore international tourism data. I used <code>dplyr</code> to filter and summarize the data, <code>tidyr</code> to reshape it, and <code>ggplot2</code> to visualize the results.</p>
+<p>The analysis showed that tourism recovery varied across the ten selected countries. Portugal had the largest increase in international tourist arrivals between 2019 and 2024, while Singapore experienced the largest decrease.</p>
+</section>
+</section>
+<section id="extension-the-path-from-2019-to-2024-added-by-aniss-s" class="level2">
+<h2 class="anchored" data-anchor-id="extension-the-path-from-2019-to-2024-added-by-aniss-s">Extension: The Path from 2019 to 2024 (added by Aniss S)</h2>
+<p>The comparison above uses two years, 2019 and 2024. That shows <em>where</em> each country ended up, but not <em>how</em> it got there: how far arrivals fell during the pandemic, and in which year each country got back to its 2019 level. Two countries can show the same change between 2019 and 2024 after very different recoveries.</p>
+<p>This extension uses every year from 2019 to 2024, which <code>tourism_selected</code> already contains, and introduces a few functions not used above:</p>
+<ul>
+<li><strong><code>group_by()</code> + <code>mutate()</code></strong> to calculate a value <em>within</em> each country, without collapsing the rows the way <code>summarise()</code> does.</li>
+<li><strong><code>geom_line()</code> + <code>facet_wrap()</code></strong> to draw one small line chart per country.</li>
+<li><strong><code>slice_min()</code> with the <code>by</code> argument</strong> to pick the lowest row, or the earliest year, for each country.</li>
+<li><strong><code>left_join()</code></strong> to combine two summary tables, with <strong><code>if_else()</code></strong> and <strong><code>is.na()</code></strong> to handle countries that have not recovered yet.</li>
+</ul>
+<section id="checking-the-data-first-with-count" class="level3">
+<h3 class="anchored" data-anchor-id="checking-the-data-first-with-count">Checking the data first with <code>count()</code></h3>
+<p>An index needs a 2019 value for every country, and a line chart is misleading if years are missing. <code>count()</code> confirms that each country has all six years.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co"># One row per country, n = number of years available (should be 6 for 2019-2024)</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>tourism_selected <span class="sc">%&gt;%</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">count</span>(Country, <span class="at">name =</span> <span class="st">"Years_Available"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code># A tibble: 10 × 2
+   Country        Years_Available
+   &lt;chr&gt;                    &lt;int&gt;
+ 1 Brazil                       6
+ 2 Canada                       6
+ 3 Germany                      6
+ 4 Italy                        6
+ 5 Mexico                       6
+ 6 Portugal                     6
+ 7 Singapore                    6
+ 8 Spain                        6
+ 9 United Kingdom               6
+10 United States                6</code></pre>
+</div>
+</div>
+</section>
+<section id="indexing-each-country-to-2019-with-group_by-and-mutate" class="level3">
+<h3 class="anchored" data-anchor-id="indexing-each-country-to-2019-with-group_by-and-mutate">Indexing each country to 2019 with <code>group_by()</code> and <code>mutate()</code></h3>
+<p>Spain receives far more visitors than Singapore, so their raw arrival counts cannot be compared on one chart. An <strong>index</strong> solves this: each country’s 2019 arrivals are set to 100, and every other year is expressed relative to that. An index of 50 means half as many arrivals as in 2019.</p>
+<p><code>summarise()</code> would return one row per country. Here every year is kept, so <code>mutate()</code> is used instead. Because the data is grouped, <code>Arrivals[Year == 2019]</code> looks up the 2019 value <em>of the same country</em> on every row.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>tourism_index <span class="ot">&lt;-</span> tourism_selected <span class="sc">%&gt;%</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Work within each country separately</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">group_by</span>(Country) <span class="sc">%&gt;%</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Divide each year's arrivals by the same country's 2019 arrivals</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">Index_2019 =</span> Arrivals <span class="sc">/</span> Arrivals[Year <span class="sc">==</span> <span class="dv">2019</span>] <span class="sc">*</span> <span class="dv">100</span>) <span class="sc">%&gt;%</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Remove the grouping so later steps are not done per country by accident</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ungroup</span>() <span class="sc">%&gt;%</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(Country, Year, Arrivals, Index_2019)</span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a><span class="co"># Spain as an example: 2019 is exactly 100 by construction</span></span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>tourism_index <span class="sc">%&gt;%</span></span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(Country <span class="sc">==</span> <span class="st">"Spain"</span>) <span class="sc">%&gt;%</span></span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">Index_2019 =</span> <span class="fu">round</span>(Index_2019, <span class="dv">1</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code># A tibble: 6 × 4
+  Country  Year Arrivals Index_2019
+  &lt;chr&gt;   &lt;dbl&gt;    &lt;dbl&gt;      &lt;dbl&gt;
+1 Spain    2019 83509000      100  
+2 Spain    2020 18933000       22.7
+3 Spain    2021 31181000       37.3
+4 Spain    2022 71659000       85.8
+5 Spain    2023 85169050      102  
+6 Spain    2024 93759300      112. </code></pre>
+</div>
+</div>
+</section>
+<section id="drawing-the-recovery-path-with-geom_line-and-facet_wrap" class="level3">
+<h3 class="anchored" data-anchor-id="drawing-the-recovery-path-with-geom_line-and-facet_wrap">Drawing the recovery path with <code>geom_line()</code> and <code>facet_wrap()</code></h3>
+<p><code>geom_line()</code> connects the yearly points, and <code>facet_wrap()</code> splits the chart into one panel per country so that the lines do not overlap. The dashed line at 100 marks the 2019 level, so a country is “recovered” once its line crosses it.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">ggplot</span>(tourism_index, <span class="fu">aes</span>(<span class="at">x =</span> Year, <span class="at">y =</span> Index_2019)) <span class="sc">+</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Reference line: the 2019 level</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_hline</span>(<span class="at">yintercept =</span> <span class="dv">100</span>, <span class="at">linetype =</span> <span class="st">"dashed"</span>, <span class="at">colour =</span> <span class="st">"grey50"</span>) <span class="sc">+</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>  <span class="co"># One line and set of points per country</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_line</span>(<span class="at">colour =</span> <span class="st">"steelblue"</span>, <span class="at">linewidth =</span> <span class="dv">1</span>) <span class="sc">+</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">colour =</span> <span class="st">"steelblue"</span>, <span class="at">size =</span> <span class="fl">1.5</span>) <span class="sc">+</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>  <span class="co"># One small panel per country, in two rows</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">facet_wrap</span>(<span class="sc">~</span> Country, <span class="at">nrow =</span> <span class="dv">2</span>) <span class="sc">+</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Show every year on the x axis, abbreviated to save space</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_x_continuous</span>(<span class="at">breaks =</span> <span class="dv">2019</span><span class="sc">:</span><span class="dv">2024</span>, <span class="at">labels =</span> <span class="fu">c</span>(<span class="st">"19"</span>, <span class="st">"20"</span>, <span class="st">"21"</span>, <span class="st">"22"</span>, <span class="st">"23"</span>, <span class="st">"24"</span>)) <span class="sc">+</span></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>  <span class="fu">labs</span>(</span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>    <span class="at">title =</span> <span class="st">"International Tourist Arrivals, Indexed to 2019 = 100"</span>,</span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>    <span class="at">subtitle =</span> <span class="st">"Dashed line = 2019 level"</span>,</span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>    <span class="at">x =</span> <span class="st">"Year (2019–2024)"</span>,</span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a>    <span class="at">y =</span> <span class="st">"Arrivals index (2019 = 100)"</span></span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
+<span id="cb14-17"><a href="#cb14-17" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_minimal</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output-display">
+<div>
+<figure class="figure">
+<p><img src="anastasiia_g_tourism_files/figure-html/unnamed-chunk-8-1.png" class="img-fluid figure-img" width="672"></p>
+</figure>
+</div>
+</div>
+</div>
+<p>Every country collapsed in 2020, but the recoveries look very different. Portugal and Spain climbed back above the dashed line quickly, while Singapore fell almost to zero in 2021 and was still below its 2019 level in 2024. Only four of the ten countries had returned to their 2019 level by 2024.</p>
+</section>
+<section id="finding-each-countrys-lowest-point-with-slice_min" class="level3">
+<h3 class="anchored" data-anchor-id="finding-each-countrys-lowest-point-with-slice_min">Finding each country’s lowest point with <code>slice_min()</code></h3>
+<p><code>slice_min()</code> keeps the row with the smallest value of a column. With <code>by = Country</code>, it does this separately for each country, giving each country’s worst year in one step. (The <code>by</code> argument is a shortcut for <code>group_by()</code> followed by <code>ungroup()</code>, available since dplyr 1.1.)</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>tourism_trough <span class="ot">&lt;-</span> tourism_index <span class="sc">%&gt;%</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>  <span class="co"># For each country, keep the single year with the lowest index</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">slice_min</span>(Index_2019, <span class="at">n =</span> <span class="dv">1</span>, <span class="at">by =</span> Country) <span class="sc">%&gt;%</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(Country, <span class="at">Lowest_Year =</span> Year, <span class="at">Lowest_Index =</span> Index_2019)</span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>tourism_trough <span class="sc">%&gt;%</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">Lowest_Index =</span> <span class="fu">round</span>(Lowest_Index, <span class="dv">1</span>)) <span class="sc">%&gt;%</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(Lowest_Index)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code># A tibble: 10 × 3
+   Country        Lowest_Year Lowest_Index
+   &lt;chr&gt;                &lt;dbl&gt;        &lt;dbl&gt;
+ 1 Singapore             2021          2.1
+ 2 Brazil                2021         11.7
+ 3 Canada                2020         13.4
+ 4 United Kingdom        2021         15.9
+ 5 Spain                 2020         22.7
+ 6 United States         2020         24.2
+ 7 Germany               2021         29.5
+ 8 Portugal              2020         37.5
+ 9 Italy                 2020         39  
+10 Mexico                2020         53.9</code></pre>
+</div>
+</div>
+</section>
+<section id="finding-the-year-each-country-recovered" class="level3">
+<h3 class="anchored" data-anchor-id="finding-the-year-each-country-recovered">Finding the year each country recovered</h3>
+<p>A country has “recovered” in the first year after 2019 in which its index is back to 100 or more. That is two steps: <code>filter()</code> keeps the years at or above 100, then <code>slice_min(Year)</code> keeps the earliest of those for each country.</p>
+<p>Countries that never got back to 100 have no row left after the filter. Joining this table onto the trough table with <code>left_join()</code> keeps every country and fills the missing recovery years with <code>NA</code>, which <code>if_else()</code> and <code>is.na()</code> then turn into readable text.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a>recovery_year <span class="ot">&lt;-</span> tourism_index <span class="sc">%&gt;%</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Only years after 2019 at or above the 2019 level</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(Year <span class="sc">&gt;</span> <span class="dv">2019</span>, Index_2019 <span class="sc">&gt;=</span> <span class="dv">100</span>) <span class="sc">%&gt;%</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>  <span class="co"># The earliest such year for each country</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">slice_min</span>(Year, <span class="at">n =</span> <span class="dv">1</span>, <span class="at">by =</span> Country) <span class="sc">%&gt;%</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(Country, <span class="at">Recovered_In =</span> Year)</span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>recovery_table <span class="ot">&lt;-</span> tourism_trough <span class="sc">%&gt;%</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a>  <span class="co"># left_join keeps all 10 countries, even those missing from recovery_year</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(recovery_year, <span class="at">by =</span> <span class="st">"Country"</span>) <span class="sc">%&gt;%</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(</span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a>    <span class="at">Lowest_Index =</span> <span class="fu">round</span>(Lowest_Index, <span class="dv">1</span>),</span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a>    <span class="co"># Countries with no recovery year get NA from the join; label them instead</span></span>
+<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a>    <span class="at">Recovered_In =</span> <span class="fu">if_else</span>(<span class="fu">is.na</span>(Recovered_In), <span class="st">"Not yet (by 2024)"</span>, <span class="fu">as.character</span>(Recovered_In))</span>
+<span id="cb17-15"><a href="#cb17-15" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">%&gt;%</span></span>
+<span id="cb17-16"><a href="#cb17-16" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(Recovered_In, Lowest_Index)</span>
+<span id="cb17-17"><a href="#cb17-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-18"><a href="#cb17-18" aria-hidden="true" tabindex="-1"></a>recovery_table</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code># A tibble: 10 × 4
+   Country        Lowest_Year Lowest_Index Recovered_In     
+   &lt;chr&gt;                &lt;dbl&gt;        &lt;dbl&gt; &lt;chr&gt;            
+ 1 Portugal              2020         37.5 2022             
+ 2 Spain                 2020         22.7 2023             
+ 3 Brazil                2021         11.7 2024             
+ 4 Mexico                2020         53.9 2024             
+ 5 Singapore             2021          2.1 Not yet (by 2024)
+ 6 Canada                2020         13.4 Not yet (by 2024)
+ 7 United Kingdom        2021         15.9 Not yet (by 2024)
+ 8 United States         2020         24.2 Not yet (by 2024)
+ 9 Germany               2021         29.5 Not yet (by 2024)
+10 Italy                 2020         39   Not yet (by 2024)</code></pre>
+</div>
+</div>
+<p>This table adds the information the 2019-vs-2024 comparison could not show. Every country fell to between roughly 2% and 54% of its 2019 arrivals, in 2020 or 2021, and the recovery year ranges from 2022 to “not yet”.</p>
+</section>
+<section id="a-data-check-portugal-in-2022" class="level3">
+<h3 class="anchored" data-anchor-id="a-data-check-portugal-in-2022">A data check: Portugal in 2022</h3>
+<p>The recovery table shows Portugal back above its 2019 level already in 2022, earlier than any other country. A quick <code>filter()</code> and <code>arrange()</code> shows how unusual that is:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>tourism_index <span class="sc">%&gt;%</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">filter</span>(Year <span class="sc">==</span> <span class="dv">2022</span>) <span class="sc">%&gt;%</span></span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">Index_2019 =</span> <span class="fu">round</span>(Index_2019, <span class="dv">1</span>)) <span class="sc">%&gt;%</span></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(<span class="fu">desc</span>(Index_2019)) <span class="sc">%&gt;%</span></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(Country, Index_2019)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code># A tibble: 10 × 2
+   Country        Index_2019
+   &lt;chr&gt;               &lt;dbl&gt;
+ 1 Portugal            129. 
+ 2 Spain                85.8
+ 3 Mexico               85.1
+ 4 United Kingdom       78  
+ 5 Italy                77.2
+ 6 Germany              71.7
+ 7 United States        63.9
+ 8 Canada               57.9
+ 9 Brazil               57.1
+10 Singapore            35.3</code></pre>
+</div>
+</div>
+<p>In 2022 Portugal is the only one of the ten countries above its 2019 level, while neighbouring Spain is still below it. A jump like that may be real, but it can also come from a change in how a country’s arrivals are counted. It would be worth checking the UN Tourism source notes for Portugal before relying on its 67.6% increase. More generally, plotting the full series is a cheap way to spot values that a two-year comparison hides.</p>
+</section>
+<section id="summary-of-the-extension" class="level3">
+<h3 class="anchored" data-anchor-id="summary-of-the-extension">Summary of the extension</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Function</th>
+<th>What it does</th>
+<th>Used here to</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>count()</code></td>
+<td>Counts rows per group</td>
+<td>Check every country has all six years</td>
+</tr>
+<tr class="even">
+<td><code>group_by()</code> + <code>mutate()</code></td>
+<td>Calculates within groups, keeps all rows</td>
+<td>Index each country to its own 2019 value</td>
+</tr>
+<tr class="odd">
+<td><code>geom_line()</code> + <code>facet_wrap()</code></td>
+<td>Line chart, one panel per group</td>
+<td>Show each country’s recovery path</td>
+</tr>
+<tr class="even">
+<td><code>slice_min(by = )</code></td>
+<td>Lowest-value row per group</td>
+<td>Find each country’s worst year and its recovery year</td>
+</tr>
+<tr class="odd">
+<td><code>left_join()</code></td>
+<td>Keeps all rows of the first table</td>
+<td>Keep countries that have not recovered</td>
+</tr>
+<tr class="even">
+<td><code>if_else()</code> + <code>is.na()</code></td>
+<td>Replace missing values conditionally</td>
+<td>Label countries with no recovery year</td>
+</tr>
+</tbody>
+</table>
+</section>
+</section>
+<section id="references" class="level2">
+<h2 class="anchored" data-anchor-id="references">References</h2>
+<ul>
+<li>Our World in Data. <em>International Tourist Trips</em>. <a href="https://ourworldindata.org/grapher/international-tourist-trips" class="uri">https://ourworldindata.org/grapher/international-tourist-trips</a></li>
+</ul>
+</section>
+
+</main>
+<!-- /main column -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>

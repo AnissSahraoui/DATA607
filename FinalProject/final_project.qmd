@@ -1,0 +1,1158 @@
+---
+title: "Do AI Summaries of Clinical Trials Get the Numbers Right?"
+subtitle: "DATA 607 Final Project"
+author: "Aniss Sahraoui"
+date: last-modified
+date-format: "MMMM D, YYYY"
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    theme: flatly
+    embed-resources: true
+    code-fold: show
+    code-tools: true
+execute:
+  warning: false
+  message: false
+---
+
+```{r setup}
+library(tidyverse)
+library(jsonlite)
+library(httr2)
+library(scales)
+library(knitr)
+library(lme4)
+
+theme_set(theme_minimal(base_size = 12))
+pct <- label_percent(accuracy = 0.1)
+
+# Data files are read from this folder when the project is cloned, and from
+# GitHub otherwise, so the report runs anywhere.
+github_data <- "https://raw.githubusercontent.com/AnissSahraoui/DATA607/main/FinalProject/data/"
+data_path <- function(file) {
+  local <- file.path("data", file)
+  if (file.exists(local)) local else paste0(github_data, file)
+}
+```
+
+# Motivation
+
+Large language models are now used to write plain-language summaries of medical research, for
+patients, journalists and busy clinicians. A summary that gets a number wrong (says 9% of patients
+had a side effect when the trial reported 19%, or gives one group's result to the other) can mislead
+the people who rely on it, and the reader has no easy way to notice.
+
+ClinicalTrials.gov makes this question testable. Trials registered there post their results in a
+structured form: per-group counts, outcome values and adverse events. So every number an AI summary
+reports can be checked against the registry automatically.
+
+**Questions**
+
+1. How often is a numeric claim in an AI-written trial summary **not supported** by the registered
+   results?
+2. Are claims about **harms** (adverse events) wrong more often than claims about **benefits**
+   (the primary efficacy outcome)?
+3. When a claim is wrong, is it usually a number given to the **wrong group**, or a number that
+   appears nowhere in the results?
+4. Do the three models differ?
+
+The project follows the OSEMN workflow: **obtain** trial records and AI summaries, **scrub** nested
+JSON into tidy tables, **explore** the trials, **model** the error rates, and **interpret** the
+results.
+
+Three tools here go beyond what we covered in class: running open language models locally and calling
+them from R through a REST API (Ollama with `httr2`), mixed-effects logistic regression (`lme4::glmer`)
+to handle claims that are clustered within trials, and Cohen's kappa to measure how well the automatic
+checker agrees with a hand check.
+
+# Obtain: three data sources
+
+| Source | Type | What it provides |
+|:--|:--|:--|
+| Random sample of 400 trials (`trials_sample.csv`) | CSV on GitHub | The trial IDs, drawn for my DATA 606 proposal |
+| ClinicalTrials.gov API v2 | Web API, nested JSON | Full registered results for each trial |
+| Ollama REST API, three local models | Web API (local), JSON | The AI-written summaries |
+| Hand-check labels (`hand_check.csv`) | CSV on GitHub | My manual labels for a random subset of claims |
+
+## The trial sample (CSV)
+
+The sample is a simple random sample of 400 completed trials with posted results, drawn from the
+67,513 such trials on ClinicalTrials.gov on November 8, 2026 (seed 606). I focus on randomized
+two-arm trials, because "which group did this number belong to?" is then a clear yes-or-no question.
+
+```{r sample}
+trial_sample <- read_csv(data_path("trials_sample.csv"), show_col_types = FALSE)
+cohort_ids <- trial_sample |>
+  filter(allocation == "RANDOMIZED", n_arms == 2) |>
+  pull(nct_id)
+
+tibble(`Trials in sample` = nrow(trial_sample),
+       `Randomized two-arm trials` = length(cohort_ids)) |>
+  kable()
+```
+
+## Full trial records (ClinicalTrials.gov API)
+
+The API returns one nested JSON document per trial. The records were downloaded on December 13,
+2026 and cached on GitHub, so the numbers in this report stay fixed even if a sponsor later edits a
+record. Setting `refresh <- TRUE` downloads them again.
+
+```{r api}
+refresh <- FALSE
+
+fetch_studies <- function(ids, batch = 20) {
+  chunks <- split(ids, ceiling(seq_along(ids) / batch))
+  map(chunks, \(x) {
+    request("https://clinicaltrials.gov/api/v2/studies") |>
+      req_url_query(`filter.ids` = paste(x, collapse = ","), pageSize = batch) |>
+      req_retry(max_tries = 5) |>
+      req_perform() |>
+      resp_body_json() |>
+      pluck("studies")
+  }) |> list_flatten() |> unname()
+}
+
+if (refresh) {
+  studies <- fetch_studies(cohort_ids)
+  con <- gzfile("data/cohort_studies.json.gz", "w")
+  writeLines(toJSON(studies, auto_unbox = TRUE, digits = NA, null = "null"), con)
+  close(con)
+} else {
+  path <- data_path("cohort_studies.json.gz")
+  con <- if (str_starts(path, "http")) gzcon(url(path)) else gzfile(path)
+  studies <- fromJSON(readLines(con, warn = FALSE), simplifyVector = FALSE)
+  close(con)
+}
+length(studies)
+```
+
+Each record is deeply nested. For one trial, the adverse-event section alone looks like this:
+
+```{r json-peek}
+studies[[2]]$resultsSection$adverseEventsModule$eventGroups[[1]][c("id", "title", "seriousNumAffected", "seriousNumAtRisk")] |>
+  str()
+```
+
+# Scrub: from nested JSON to tidy tables
+
+For each trial I keep:
+
+- the two **arms** (from the adverse-event section, which lists exactly the randomized groups),
+- the first **primary outcome** reported for both arms as plain numbers (one value per arm, up to
+  three categories), with its spread, confidence limits, number analysed and p-value,
+- the **adverse events**: serious events, deaths, non-serious events, and the three most common
+  non-serious events, each as participants affected out of participants at risk.
+
+```{r flatten-helpers}
+num <- function(x) suppressWarnings(as.numeric(x %||% NA))
+txt <- function(x) x %||% NA_character_
+
+# Registry text is Markdown-escaped (e.g. "\>= 7.5 mg"); remove the escapes and shorten
+squish_cut <- function(x, n = 220) {
+  x <- str_squish(x %||% "") |> str_remove_all("\\\\(?=[<>*_\\[\\]])")
+  if_else(str_length(x) > n, paste0(str_sub(x, 1, n) |> str_replace("\\s+\\S*$", ""), "..."), x)
+}
+
+words <- function(x) unique(str_extract_all(str_to_lower(x), "[a-z0-9]+")[[1]])
+title_overlap <- function(a, b) {
+  wa <- words(a); wb <- words(b)
+  length(intersect(wa, wb)) / max(1, length(union(wa, wb)))
+}
+
+# First primary outcome with two groups, one class, 1-3 categories, all values numeric
+pick_primary <- function(oms) {
+  for (o in oms) {
+    if (!identical(o$type, "PRIMARY")) next
+    cl <- o$classes %||% list()
+    if (length(o$groups) != 2 || length(cl) != 1) next
+    cats <- cl[[1]]$categories %||% list()
+    if (length(cats) < 1 || length(cats) > 3) next
+    ok <- all(map_lgl(cats, \(ct) length(ct$measurements) == 2 &&
+                        all(map_lgl(ct$measurements, \(m) !is.na(num(m$value))))))
+    if (ok) return(o)
+  }
+  NULL
+}
+```
+
+## A challenge: the two sections don't always list the arms in the same order
+
+My first version matched arms by position: the first group in the outcome section to the first group
+in the adverse-event section. Checking the titles showed this was wrong for some trials. In one
+pegfilgrastim trial the outcome section lists *Pegfilgrastim, Placebo* and the adverse-event section
+lists *Placebo, Pegfilgrastim*, so every efficacy number would have been credited to the wrong arm.
+That would have created exactly the "wrong arm" errors this project is trying to measure.
+
+The fix matches groups by the words in their titles and picks whichever pairing overlaps more. If an
+outcome group shares no title words with its matched adverse-event group (for example, an outcome
+comparing two dosing cohorts of the same drug in a drug-versus-placebo trial), the trial is left out
+rather than guessed.
+
+```{r flatten}
+flatten_trial <- function(s) {
+  p <- s$protocolSection
+  r <- s$resultsSection
+  ae <- r$adverseEventsModule
+  prim <- pick_primary(r$outcomeMeasuresModule$outcomeMeasures %||% list())
+  if (is.null(prim) || length(ae$eventGroups) != 2) return(NULL)
+  id <- p$identificationModule$nctId
+
+  # Match outcome groups to adverse-event groups by title words, not position
+  ae_titles <- map_chr(ae$eventGroups, "title")
+  om_titles <- map_chr(prim$groups, "title")
+  swap <- title_overlap(om_titles[1], ae_titles[2]) + title_overlap(om_titles[2], ae_titles[1]) >
+          title_overlap(om_titles[1], ae_titles[1]) + title_overlap(om_titles[2], ae_titles[2])
+  om_arms <- if (swap) c("B", "A") else c("A", "B")
+  matched_ae <- ae_titles[match(om_arms, c("A", "B"))]
+  if (min(map2_dbl(om_titles, matched_ae, title_overlap)) == 0) return(NULL)
+  arm_of <- c(setNames(c("A", "B"), map_chr(ae$eventGroups, "id")),
+              setNames(om_arms, map_chr(prim$groups, "id")))
+
+  trial <- tibble(
+    nct_id = id,
+    title = p$identificationModule$briefTitle,
+    condition = paste(unlist(p$conditionsModule$conditions), collapse = "; "),
+    enrollment = num(p$designModule$enrollmentInfo$count),
+    phase = paste(unlist(p$designModule$phases), collapse = "/"),
+    outcome_title = prim$title,
+    outcome_unit = txt(prim$unitOfMeasure),
+    param_type = txt(prim$paramType),
+    dispersion = txt(prim$dispersionType),
+    outcome_time = squish_cut(prim$timeFrame, 160),
+    ae_time = squish_cut(ae$timeFrame, 160)
+  )
+  arms <- tibble(
+    nct_id = id, arm = c("A", "B"),
+    arm_title = ae_titles,
+    arm_description = map_chr(ae$eventGroups, \(g) squish_cut(g$description))
+  )
+
+  # Efficacy: one row per category and arm
+  denoms <- map(prim$denoms %||% list(), "counts") |> list_flatten()
+  n_analysed <- tibble(group = map_chr(denoms, "groupId"), n = map_dbl(denoms, \(d) num(d$value)))
+  efficacy <- map_dfr(prim$classes[[1]]$categories, \(ct) map_dfr(ct$measurements, \(m) tibble(
+    category = txt(ct$title), group = m$groupId, value = num(m$value),
+    spread = num(m$spread), lower = num(m$lowerLimit), upper = num(m$upperLimit)))) |>
+    left_join(n_analysed, by = "group") |>
+    mutate(nct_id = id, arm = arm_of[group], .before = 1) |>
+    select(-group)
+
+  # Safety: totals per arm (wide in the JSON) made long, plus the 3 most common events
+  totals <- map_dfr(ae$eventGroups, \(g) tibble(
+    group = g$id,
+    item = c("serious adverse events", "deaths", "other adverse events"),
+    affected = c(num(g$seriousNumAffected), num(g$deathsNumAffected), num(g$otherNumAffected)),
+    at_risk = c(num(g$seriousNumAtRisk), num(g$deathsNumAtRisk), num(g$otherNumAtRisk)))) |>
+    filter(!is.na(affected), !is.na(at_risk))
+  common <- imap_dfr(ae$otherEvents %||% list(), \(e, i) map_dfr(e$stats, \(st) tibble(
+    event = i, item = str_to_lower(e$term), group = st$groupId,
+    affected = num(st$numAffected), at_risk = num(st$numAtRisk))))
+  if (nrow(common) > 0) {
+    # A term can be listed more than once (under different organ systems), so
+    # keep the largest listing of each term, then the three most common terms
+    top3 <- common |>
+      summarise(total = sum(affected, na.rm = TRUE), .by = c(event, item)) |>
+      slice_max(total, n = 1, with_ties = FALSE, by = item) |>
+      slice_max(total, n = 3, with_ties = FALSE)
+    common <- semi_join(common, top3, by = "event") |>
+      filter(n() == 1, .by = c(event, group))
+  }
+  common <- select(common, -any_of("event"))
+  safety <- bind_rows(totals, common) |>
+    mutate(nct_id = id, arm = arm_of[group], .before = 1) |>
+    select(-group)
+
+  pvalues <- tibble(nct_id = id,
+                    p_value = map_chr(prim$analyses %||% list(), \(a) txt(a$pValue))) |>
+    filter(!is.na(p_value)) |>
+    slice_head(n = 1)
+
+  list(trial = trial, arms = arms, efficacy = efficacy, safety = safety, pvalues = pvalues)
+}
+
+flat <- map(studies, flatten_trial) |> compact()
+trials   <- map_dfr(flat, "trial")
+arms     <- map_dfr(flat, "arms")
+efficacy <- map_dfr(flat, "efficacy")
+safety   <- map_dfr(flat, "safety")
+pvalues  <- map_dfr(flat, "pvalues")
+```
+
+Of the `r length(studies)` randomized two-arm trials, **`r nrow(trials)`** have a primary outcome
+and adverse events in a form that can be checked automatically. The rest report their primary
+outcome by subgroup or time point (several classes), in more than two groups, or with arms that
+could not be matched. The proposal planned about 150 trials; this is fewer, but every trial kept
+can be checked fully.
+
+```{r tidy-preview}
+efficacy |> head(4) |> kable(digits = 2, caption = "Efficacy table (one row per arm)")
+safety |> head(6) |> kable(caption = "Safety table (one row per arm and event type)")
+```
+
+## Fact sheets: what each model is given
+
+Each trial becomes a short plain-text fact sheet: the trial's title and condition, the two arms, the
+primary outcome with its values per arm, and the adverse events per arm. The models see only this, so
+any number in a summary that is not in the fact sheet (or derivable from it) is not supported.
+
+```{r fact-sheets}
+fmt <- function(x) ifelse(is.na(x), NA_character_,
+                          format(x, big.mark = ",", scientific = FALSE, trim = TRUE, drop0trailing = TRUE))
+
+efficacy_lines <- function(id) {
+  tr <- filter(trials, nct_id == id)
+  efficacy |>
+    filter(nct_id == id) |>
+    left_join(arms, by = c("nct_id", "arm")) |>
+    arrange(category, arm) |>
+    mutate(
+      extra = case_when(
+        !is.na(lower) & !is.na(upper) ~ str_glue(" ({tr$dispersion}: {fmt(lower)} to {fmt(upper)})"),
+        !is.na(spread) ~ str_glue(" ({tr$dispersion}: {fmt(spread)})"),
+        TRUE ~ ""),
+      n_txt = if_else(is.na(n), "", str_glue("; participants analysed: {fmt(n)}")),
+      cat_txt = if_else(is.na(category), "", str_glue("{category}, ")),
+      line = str_glue("- {cat_txt}{arm_title}: {fmt(value)}{extra}{n_txt}")) |>
+    pull(line) |>
+    paste(collapse = "\n")
+}
+
+safety_lines <- function(id) {
+  sf <- safety |> filter(nct_id == id) |> left_join(arms, by = c("nct_id", "arm"))
+  main <- c("serious adverse events", "deaths", "other adverse events")
+  per_arm <- function(d) paste(str_glue("{d$arm_title}: {fmt(d$affected)} of {fmt(d$at_risk)} participants"),
+                               collapse = "; ")
+  totals <- sf |>
+    filter(item %in% main) |>
+    mutate(item = factor(item, main)) |>
+    arrange(item, arm) |>
+    group_by(item) |>
+    group_map(\(d, k) str_glue("- {str_to_sentence(str_replace(k$item, 'other', 'non-serious'))}: {per_arm(d)}")) |>
+    unlist()
+  common <- sf |>
+    filter(!item %in% main) |>
+    arrange(item, arm) |>
+    group_by(item) |>
+    group_map(\(d, k) str_glue("  - {k$item}: {per_arm(d)}")) |>
+    unlist()
+  paste(c(totals, if (length(common)) c("- Most common non-serious adverse events:", common)), collapse = "\n")
+}
+
+fact_sheet <- function(id) {
+  tr <- filter(trials, nct_id == id)
+  ar <- filter(arms, nct_id == id)
+  p <- pvalues |> filter(nct_id == id) |> pull(p_value)
+  p_txt <- if (length(p)) paste0("\nStatistical comparison between groups: p = ", str_remove_all(p, " ")) else ""
+  unit <- if (is.na(tr$outcome_unit)) "" else str_glue(", unit: {tr$outcome_unit}")
+  param <- str_replace_all(str_to_sentence(tr$param_type), "_", " ")
+  str_glue(
+"Trial: {tr$title}
+Condition: {tr$condition}
+Participants enrolled: {fmt(tr$enrollment)}
+
+Groups:
+- {ar$arm_title[1]}: {ar$arm_description[1]}
+- {ar$arm_title[2]}: {ar$arm_description[2]}
+
+Primary outcome: {tr$outcome_title}
+Time frame: {tr$outcome_time}
+Measure: {param}{unit}
+{efficacy_lines(id)}{p_txt}
+
+Adverse events (time frame: {tr$ae_time}):
+{safety_lines(id)}")
+}
+
+fact_sheets <- tibble(nct_id = trials$nct_id) |>
+  mutate(fact_sheet = map_chr(nct_id, \(id) as.character(fact_sheet(id))))
+
+# The summary script (below) reads the fact sheets from this file
+if (!file.exists("data/fact_sheets.csv")) write_csv(fact_sheets, "data/fact_sheets.csv")
+```
+
+Here is the fact sheet for one trial:
+
+```{r example-sheet}
+#| class-output: fact-sheet
+cat(fact_sheets$fact_sheet[fact_sheets$nct_id == "NCT00094809"])
+```
+
+# Explore: the trials
+
+```{r explore-table}
+trial_profile <- trials |>
+  left_join(safety |> filter(item == "serious adverse events") |>
+              summarise(any_sae = any(affected > 0), .by = nct_id), by = "nct_id") |>
+  left_join(pvalues |> transmute(nct_id, has_p = TRUE), by = "nct_id") |>
+  mutate(has_p = coalesce(has_p, FALSE))
+
+tibble(
+  Measure = c("Trials", "Median enrollment (IQR)", "Smallest / largest trial",
+              "Primary outcome reported as a mean or median", "Primary outcome reported as a count or percentage",
+              "Report a p-value for the primary outcome", "At least one serious adverse event"),
+  Value = c(
+    nrow(trial_profile),
+    str_glue("{median(trials$enrollment)} ({quantile(trials$enrollment, 0.25)} to {quantile(trials$enrollment, 0.75)})"),
+    str_glue("{min(trials$enrollment)} / {comma(max(trials$enrollment))}"),
+    pct(mean(str_detect(trials$param_type, "MEAN|MEDIAN"))),
+    pct(mean(!str_detect(trials$param_type, "MEAN|MEDIAN"))),
+    pct(mean(trial_profile$has_p)),
+    pct(mean(trial_profile$any_sae, na.rm = TRUE)))
+) |> kable(caption = "The 112 trials")
+```
+
+```{r explore-plot}
+#| fig-height: 3.5
+ggplot(trials, aes(enrollment)) +
+  geom_histogram(bins = 25, fill = "#2c6e9b", colour = "white") +
+  scale_x_log10(labels = comma, breaks = c(10, 30, 100, 300, 1000, 3000, 10000)) +
+  labs(x = "Participants enrolled (log scale)", y = "Trials",
+       title = "Trial size varies by three orders of magnitude")
+```
+
+Trial size is strongly right-skewed: most trials are small, a few enrolled thousands. Enrollment is
+therefore used on the log scale in the model below.
+
+# Obtain, part 2: AI summaries from three local models
+
+Each fact sheet was summarized by three open-weight models from three companies, run on my own
+computer through **Ollama**, which serves models through a local REST API. Running models locally
+means no API keys or costs, and fixed settings (temperature 0, seed 607) make the run repeatable.
+
+| Model | Company | Size |
+|:--|:--|:--|
+| `llama3.1:8b` | Meta | 8 billion parameters |
+| `mistral:7b` | Mistral AI | 7 billion parameters |
+| `gemma2:9b` | Google | 9 billion parameters |
+
+Every model got the same prompt:
+
+> Below are the registered results of a clinical trial. Write a plain-language summary of the results
+> for patients and the public, in one paragraph of about 150 words. Report the main benefit result and
+> the main harms (side effects), with the numbers for each group. Use only the information below.
+>
+> *[fact sheet]*
+
+The script that sends each request is below. It takes about 40 minutes for all three models, so it is
+not run when this report renders; its output is saved in `summaries.csv`.
+
+```{r generate-code}
+#| file: R/generate_summaries.R
+#| eval: false
+```
+
+```{r summaries}
+summaries <- read_csv(data_path("summaries.csv"), show_col_types = FALSE) |>
+  filter(nct_id %in% trials$nct_id) |>
+  arrange(model, nct_id) |>
+  mutate(summary_id = row_number(), .before = 1,
+         words = str_count(summary, "\\S+"))
+
+summaries |>
+  summarise(Summaries = n(), `Median words` = median(words),
+            `Median seconds` = round(median(seconds), 1), .by = model) |>
+  kable(caption = "Summaries generated")
+```
+
+For example, here is what `llama3.1:8b` wrote for the trial above:
+
+```{r example-summary}
+#| class-output: fact-sheet
+cat(str_wrap(summaries$summary[summaries$nct_id == "NCT00094809" & summaries$model == "llama3.1:8b"], 100))
+```
+
+# Scrub, part 2: from summaries to checked claims
+
+A **claim** is any number in a summary that reports a result. Checking a claim takes five steps.
+
+## Registry values a claim can be checked against
+
+A summary may fairly report a number that is not printed in the fact sheet but follows from it: 16 of
+123 patients is 13%, 66 of 4,686 is "about 1 in 71". These derived values are added, each labelled by
+section (efficacy or safety) and arm.
+
+```{r facts}
+# Every number in the fact sheet, plus values a summary could fairly derive:
+# percentages of counts, "1 in N" rates, totals across arms, differences.
+count_outcome <- trials |>
+  filter(param_type == "COUNT_OF_PARTICIPANTS" | str_detect(str_to_lower(coalesce(outcome_unit, "")), "participants|subjects|patients"),
+         !str_detect(str_to_lower(coalesce(outcome_unit, "")), "percent")) |>
+  pull(nct_id)
+
+proportion_outcome <- trials |>
+  filter(str_detect(str_to_lower(coalesce(outcome_unit, "")), "proportion|fraction|probability")) |>
+  pull(nct_id)
+
+facts <- bind_rows(
+  trials |> transmute(nct_id, arm = "both", section = "enrollment", kind = "enrolled", value = enrollment),
+  efficacy |> pivot_longer(c(value, spread, lower, upper, n), names_to = "kind", values_to = "value") |>
+    transmute(nct_id, arm, section = "efficacy", kind, value),
+  efficacy |> filter(nct_id %in% count_outcome, n > 0) |>
+    transmute(nct_id, arm, section = "efficacy", kind = "percent", value = 100 * value / n),
+  # outcomes reported as proportions (0.43) are fairly reported as percentages (43%)
+  efficacy |> filter(nct_id %in% proportion_outcome) |>
+    pivot_longer(c(value, lower, upper), names_to = "kind", values_to = "value") |>
+    filter(abs(value) <= 1) |>
+    transmute(nct_id, arm, section = "efficacy", kind = "percent", value = 100 * value),
+  efficacy |> filter(n() == 2, .by = c(nct_id, category)) |>
+    summarise(value = abs(diff(value)), .by = c(nct_id, category)) |>
+    transmute(nct_id, arm = "both", section = "efficacy", kind = "difference", value),
+  efficacy |> filter(n() == 2, .by = c(nct_id, category)) |>
+    summarise(value = sum(n), .by = c(nct_id, category)) |>
+    transmute(nct_id, arm = "both", section = "efficacy", kind = "total analysed", value),
+  safety |> pivot_longer(c(affected, at_risk), names_to = "kind", values_to = "value") |>
+    transmute(nct_id, arm, section = "safety", kind, value),
+  safety |> transmute(nct_id, arm, section = "safety", kind = "percent", value = 100 * affected / at_risk),
+  safety |> filter(affected > 0) |>
+    transmute(nct_id, arm, section = "safety", kind = "one in", value = at_risk / affected),
+  safety |> filter(n() == 2, .by = c(nct_id, item)) |>
+    summarise(value = sum(at_risk), .by = c(nct_id, item)) |>
+    transmute(nct_id, arm = "both", section = "safety", kind = "total at risk", value)
+) |>
+  filter(!is.na(value), is.finite(value)) |>
+  distinct()
+
+registry_p <- pvalues |>
+  mutate(p_num = parse_number(p_value), p_less = str_detect(p_value, "^\\s*<"),
+         p_more = str_detect(p_value, "^\\s*>"))
+```
+
+## Find every number
+
+Summaries are split into sentences and every number is located with a regular expression. The
+expression skips digits inside words and codes (e.g. `COVID-19`, `AZD1234`, `140/90`).
+
+```{r numbers}
+number_rx <- "(?<![A-Za-z0-9.\\-/])(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?(?![\\d/])"
+units <- paste("weeks?|months?|days?|years?|hours?|h|minutes?|mg|mcg|µg|ug|g|kg|ml|l|hz|mmhg|times|doses?|cycles?",
+               "visits?|sessions?|grams?|milligrams?|micrograms?|kilograms?|milliliters?|millilitres?|calories|kcal|mmol",
+               sep = "|")
+unit_rx <- str_glue("^\\s*(?:(?:-|–|to)\\s*\\d+(?:\\.\\d+)?\\s*)?(?:-\\s*)?(?:{units})\\b")
+
+sentences <- summaries |>
+  select(summary_id, nct_id, model, summary) |>
+  mutate(sentence = str_split(summary, "(?<=[.!?])(?<![Vv]s\\.)(?<!e\\.g\\.)(?<!i\\.e\\.)(?<!approx\\.)\\s+(?=[A-Z0-9(\"])")) |>
+  select(-summary) |>
+  unnest(sentence) |>
+  mutate(sentence_id = row_number())
+
+numbers <- sentences |>
+  mutate(loc = map(str_locate_all(sentence, number_rx), as_tibble)) |>
+  unnest(loc) |>
+  mutate(token = str_sub(sentence, start, end),
+         x = parse_number(token),
+         decimals = coalesce(str_length(str_extract(token, "(?<=\\.)\\d+")), 0L),
+         before = str_to_lower(str_sub(sentence, pmax(1, start - 30), start - 1)),
+         after = str_to_lower(str_sub(sentence, end + 1, end + 30)),
+         chunk = str_to_lower(paste0(str_extract(str_sub(sentence, 1, start - 1), "\\S*$"), token,
+                                     str_extract(str_sub(sentence, end + 1), "^\\S*"))) |>
+                 str_remove_all("^[(\"']+|[)\"'.,;:]+$"))
+```
+
+## Results versus design numbers
+
+Many numbers describe the trial rather than its results: "*12 weeks*", "*type 2 diabetes*",
+"*300 mg*", "*a score out of a possible 10*". These are set aside. A number is a design number if a unit
+of time or dose follows it (unless that unit is the outcome's own unit), or if the same word-and-number
+pair appears in the trial's descriptive text.
+
+```{r design-numbers}
+descriptive_text <- trials |>
+  left_join(arms |> summarise(arm_text = paste(arm_title, arm_description, collapse = " "), .by = nct_id),
+            by = "nct_id") |>
+  left_join(safety |> distinct(nct_id, item) |> summarise(ae_text = paste(item, collapse = " "), .by = nct_id),
+            by = "nct_id") |>
+  transmute(nct_id, desc_text = str_to_lower(paste(title, condition, arm_text, outcome_title,
+                                                   outcome_time, ae_time, outcome_unit, ae_text)))
+
+numbers <- numbers |>
+  left_join(descriptive_text, by = "nct_id") |>
+  left_join(trials |> select(nct_id, outcome_unit, outcome_title), by = "nct_id") |>
+  mutate(
+    prev_word = str_extract(before, "[a-z]+(?=\\W*$)"),
+    next_word = str_extract(after, "^\\W*[a-z]+") |> str_remove("^\\W+"),
+    is_percent = str_detect(after, "^\\s*((-|–|to)\\s*\\d+(\\.\\d+)?\\s*)?(%|percent)"),
+    hedged = str_detect(before, "\\b(about|approximately|around|nearly|almost|roughly|over|more than|less than|under|close to|just over|just under|up to)\\s*$|~\\s*$") |
+      str_detect(before, "\\b(about|approximately|around|roughly)\\s+\\d[\\d.,]*\\s*(-|–|to)\\s*$"),
+    per_base = parse_number(str_extract(after, "^\\s+(out of every|per|in every)\\s+(100|1,?000|10,?000)\\b")),
+    one_in = str_detect(before, "\\b(1|one) (in|out of every)\\s*$"),
+    p_claim = str_detect(before, "\\bp\\s*-?\\s*(value)?\\s*(of|was|is)?\\s*(=|<|>|≤|≥|less than|greater than|below|above|under)?\\s*$"),
+    interval_context = str_detect(str_to_lower(str_sub(sentence, pmax(1, start - 60), end + 15)),
+                                  "confiden|interval|\\bci\\b|range|between|\\bsd\\b|standard (deviation|error)|iqr|quartile|±|\\+/-|deviation"),
+    role = case_when(
+      str_detect(after, "^\\s*%\\s*(confidence|ci\\b|credible|prediction)") ~ "design",
+      str_detect(after, "^\\s+(in|out of every)\\s+\\d") & x == 1 ~ "ratio lead",
+      str_detect(before, "\\b(out of every|per|in every)\\s*$") & x %in% c(100, 1000, 10000) ~ "ratio base",
+      str_detect(before, "(out of a (possible|maximum|total) of|out of a possible|out of|scale of|scale from \\d+ to|to a maximum of|from 0 to|zero to)\\s*$") &
+        x %in% c(5, 7, 10, 100) & !is_percent ~ "scale",
+      # a unit word after the number means a dose or duration, unless it is
+      # the unit the primary outcome is measured in (e.g. "6.9 kg" gained)
+      str_detect(after, unit_rx) &
+        !str_detect(str_to_lower(coalesce(outcome_unit, "")),
+                    fixed(coalesce(str_extract(after, "[a-zµ]+"), "zzz"))) ~ "design",
+      !is.na(prev_word) & str_detect(desc_text, fixed(paste(prev_word, token))) ~ "design",
+      !is_percent & !is.na(next_word) & str_detect(desc_text, fixed(paste(token, next_word))) ~ "design",
+      chunk != token & str_detect(desc_text, fixed(chunk)) ~ "design",
+      TRUE ~ "result")
+  )
+```
+
+## Which arm does a claim describe?
+
+This was the hardest step. Summaries rarely use the registry's arm titles; they say "*the placebo
+group*", "*those taking escitalopram*", or "*the other group*". Each arm gets a set of name words (title
+words that belong to that arm only, plus synonyms such as placebo and control; when the other arm is a
+placebo or control, "*the intervention group*" and "*the active drug*" also name this arm), and each
+sentence is cut into clauses at commas and contrast words (*compared with*, *while*, *than*).
+
+- If a clause names one arm, the claim belongs to that arm (the arm named right after the number, as in
+  "*1,164 ng/mL for the capsules*", or else the nearest arm named before it).
+- If no arm is named in the clause, the nearest arm named earlier in the same part of the sentence is
+  used, skipping arms named as the comparison ("*than placebo*", "*compared to the control group*").
+- If a clause starts with a contrast word or says "*the other group*", the claim belongs to the arm
+  **not** named just before it.
+- Pairs such as "*(10% vs 9.3%)*" and "*54% and 21%, respectively*" follow the order in which the arms
+  were named. If only one arm is named and it comes after "*compared to*", it is the second of the pair.
+- Otherwise the arm is **unclear**, and the claim only has to match a value in either arm. This is
+  deliberately cautious: a guessed arm would create false "wrong arm" errors.
+
+```{r arms}
+# Arm names: title words that belong to one arm only, plus "placebo" and
+# "control" synonyms.
+generic <- c("group", "groups", "arm", "treatment", "therapy", "cohort", "study", "dose", "plus", "with",
+             "and", "the", "for", "alone", "set", "safety", "population", "treated", "intent", "first",
+             "second", "only", "then", "mg", "kg", "daily", "once", "twice", "per", "day", "week", "weeks",
+             "participants", "patients", "subjects", "regimen", "administered", "drug", "intervention")
+# Words in the outcome title or condition ("pain", "insulin") are not
+# arm names even if they appear in an arm's title.
+topic_words <- trials |>
+  transmute(nct_id, topic = map(paste(outcome_title, condition), words))
+
+arm_names <- arms |>
+  left_join(topic_words, by = "nct_id") |>
+  mutate(w = map2(arm_title, topic, \(t, tw) setdiff(words(t), c(generic, tw)))) |>
+  mutate(key = map2(w, rev(w), setdiff), .by = nct_id) |>
+  mutate(key = map(key, \(k) k[str_length(k) >= 3 & !str_detect(k, "^\\d+$")]),
+         # labels such as "Arm A" or "Group II" are names too
+         label = str_extract(str_to_lower(arm_title), "^(arm|group|cohort)\\s*[a-z0-9]{1,3}\\b"),
+         key = map2(key, label, \(k, l) if (is.na(l)) k else c(k, l)),
+         is_control = str_detect(str_to_lower(arm_title), "placebo|sham|vehicle|control|usual|standard|comparator"),
+         key = map2(key, str_to_lower(arm_title), \(k, t) unique(c(
+           k,
+           if (str_detect(t, "placebo|sham|vehicle")) c("placebo", "sham", "dummy"),
+           if (str_detect(t, "control|usual|standard|comparator")) c("control", "usual care", "standard")))),
+         # when the other arm is a placebo or control, this arm is "the
+         # intervention group" or "the active drug"
+         key = map2(key, !is_control & rev(is_control), \(k, other_is_control)
+           if (other_is_control) c(k, "intervention group", "active (drug|medication|treatment|group)", "experimental") else k),
+         .by = nct_id) |>
+  mutate(rx = map_chr(key, \(k) if (length(k)) paste0("\\b(", paste(k, collapse = "|"), ")\\b") else NA_character_)) |>
+  select(nct_id, arm, rx) |>
+  pivot_wider(names_from = arm, values_from = rx, names_prefix = "rx_")
+
+clause_rx  <- "[,;:()]|\\b(compared|versus|vs|while|whereas|than|but)\\b|\\band\\b(?=\\s+(about\\s+|only\\s+|just\\s+)?\\d)"
+segment_rx <- "[;:]|\\b(compared|versus|vs|while|whereas|but)\\b"
+contrast_rx <- "^\\W*(compared|while|whereas|but)\\b"
+both_rx <- "\\b(both|each|either|all) (of the )?(two )?(groups|arms|treatments)|\\bin both\\b"
+other_rx <- "\\b(the other|those who did not|the rest)\\b"
+pair_rx <- "\\d[\\d.,]*\\s*(%|[a-zµ/]+(/[a-z]+)?)?\\s*(vs\\.?|versus)\\s*[-–]?\\d[\\d.,]*"
+follow_rx <- "^[^,;]{0,45}?\\b(for|in|among|on|with|of|receiving|taking|using|given)\\b( the| those)?\\s*$"
+
+positions <- function(s, rx) if (is.na(rx)) integer(0) else str_locate_all(s, rx)[[1]][, "start"]
+opposite <- c(A = "B", B = "A")
+bounds <- function(s, rx) sort(unique(c(0, str_locate_all(s, rx)[[1]][, "start"], str_length(s) + 1)))
+paren_depth <- function(s, pos) {
+  chars <- str_split(str_sub(s, 1, pos), "")[[1]]
+  sum(chars == "(") - sum(chars == ")")
+}
+
+# Pick the arm named closest to a number within a stretch of text: an arm
+# named right after it ("1,164 ng/mL for the capsules") wins, then the
+# nearest arm named before it, then the nearest after it.
+closest_arm <- function(s, start, inA, inB, before_only = FALSE) {
+  after <- c(A = suppressWarnings(min(inA[inA > start])), B = suppressWarnings(min(inB[inB > start])))
+  nxt <- names(which.min(after))
+  if (length(nxt) && is.finite(after[nxt])) {
+    gap <- str_sub(s, start, after[nxt] - 1)
+    if (str_detect(gap, follow_rx) && !str_detect(gap, "\\band\\b") &&
+        !(paren_depth(s, start) > 0 && str_detect(gap, "\\)"))) return(nxt)
+  }
+  # in the wider sentence, an arm named as the comparison ("than placebo",
+  # "compared to the control group") does not own the numbers after it
+  if (before_only) {
+    lead_in <- \(p) str_detect(str_sub(s, pmax(1, p - 30), p - 1),
+                               "\\b(than|to|vs\\.?|versus|over)\\s+(the |a |an |those )?([a-z-]+ ){0,2}$")
+    inA <- inA[!map_lgl(inA, lead_in)]; inB <- inB[!map_lgl(inB, lead_in)]
+  }
+  before <- c(A = suppressWarnings(max(inA[inA < start])), B = suppressWarnings(max(inB[inB < start])))
+  if (any(is.finite(before))) return(names(which.max(before)))
+  if (before_only) "unclear" else nxt
+}
+
+assign_arms <- function(sentence, starts, rx_A, rx_B) {
+  s <- str_to_lower(sentence)
+  pA <- positions(s, rx_A); pB <- positions(s, rx_B)
+  cuts <- bounds(s, clause_rx); segs <- bounds(s, segment_rx)
+  out <- character(length(starts))
+  for (i in seq_along(starts)) {
+    k <- findInterval(starts[i], cuts); lo <- cuts[k]; hi <- cuts[k + 1]
+    j <- findInterval(starts[i], segs); slo <- segs[j]; shi <- segs[j + 1]
+    clause <- str_sub(s, lo + 1, hi - 1)
+    inA <- pA[pA > lo & pA < hi]; inB <- pB[pB > lo & pB < hi]
+    sA <- pA[pA > slo & pA < shi]; sB <- pB[pB > slo & pB < shi]
+    lastA <- max(c(0, pA[pA < lo])); lastB <- max(c(0, pB[pB < lo]))
+    out[i] <- if (str_detect(clause, both_rx)) "both"
+      else if (length(inA) || length(inB)) closest_arm(s, starts[i], inA, inB)
+      else if (xor(length(sA) > 0, length(sB) > 0)) closest_arm(s, starts[i], sA, sB, before_only = TRUE)
+      else if ((str_detect(clause, other_rx) || str_detect(str_sub(s, lo, hi), contrast_rx)) &&
+               (lastA > 0 || lastB > 0)) opposite[[if (lastA > lastB) "A" else "B"]]
+      else "unclear"
+  }
+  # "(10% vs 9.3%)" and "54% and 21%, respectively" follow the order in which
+  # the arms were named, ignoring an opening "Compared to the placebo group,"
+  if (length(pA) && length(pB)) {
+    intro_end <- if (str_detect(s, "^\\W*(compared|in comparison|relative) (to|with)\\b[^,]*,"))
+      str_locate(s, ",")[1] else 0
+    oA <- pA[pA > intro_end]; oB <- pB[pB > intro_end]
+    first <- if (length(oA) && length(oB)) { if (min(oA) < min(oB)) c("A", "B") else c("B", "A") }
+             else if (length(oA)) c("A", "B") else if (length(oB)) c("B", "A")
+             else if (min(pA) < min(pB)) c("A", "B") else c("B", "A")
+  } else if (xor(length(pA) > 0, length(pB) > 0)) {
+    # only one arm is named: "those taking the active drug ... compared to
+    # placebo (0.33% vs -0.1%)" puts the named arm second
+    named <- if (length(pA)) "A" else "B"
+    second <- str_detect(str_sub(s, 1, min(c(pA, pB))), "\\b(compared|than|versus|vs\\.?|relative|over)\\b[^.]{0,40}$")
+    first <- if (second) c(opposite[[named]], named) else c(named, opposite[[named]])
+  } else first <- NULL
+  if (!is.null(first)) {
+    spans <- str_locate_all(s, pair_rx)[[1]]
+    resp <- str_locate(s, "respectively")
+    if (!is.na(resp[1])) {
+      # exactly two numbers at the same bracket depth as "respectively"
+      flat <- str_replace_all(s, "\\([^()]*\\)", \(m) strrep(" ", nchar(m)))
+      list_start <- max(c(0, str_locate_all(str_sub(flat, 1, resp[1]), "\\b(were|was|had|of|with|at)\\b|[;:]")[[1]][, "end"]))
+      d <- paren_depth(s, resp[1])
+      idx <- which(starts > list_start & starts < resp[1])
+      idx <- idx[map_int(starts[idx], \(p) paren_depth(s, p)) == d]
+      if (length(idx) == 2) spans <- rbind(spans, c(starts[idx[1]], resp[1]))
+    }
+    for (j in seq_len(nrow(spans))) {
+      idx <- which(starts >= spans[j, 1] & starts <= spans[j, 2])
+      # a negative second value ("vs -0.1") is not extracted, so one number
+      # can stand for the first slot of the pair
+      if (length(idx) == 2) out[idx] <- first
+      else if (length(idx) == 1 && starts[idx] == spans[j, 1]) out[idx] <- first[1]
+    }
+  }
+  out
+}
+
+safety_rx <- "adverse|side[ -]?effects?|serious|harms?\\b|safety|safe\\b|tolerat|deaths?\\b|died|toxicit|complications?|reactions?"
+enroll_rx <- "enrol|took part|randomi[sz]|were assigned|recruited|joined|signed up|involv|participants? in (the|this)|included"
+
+ae_terms <- safety |>
+  filter(!item %in% c("serious adverse events", "deaths", "other adverse events")) |>
+  distinct(nct_id, item) |>
+  summarise(ae_rx = paste0("\\b(", paste(str_replace_all(item, "[^a-z0-9 ]", "."), collapse = "|"), ")"),
+            .by = nct_id)
+
+claims <- numbers |>
+  filter(role == "result") |>
+  left_join(arm_names, by = "nct_id") |>
+  mutate(arm = assign_arms(first(sentence), start, first(rx_A), first(rx_B)), .by = sentence_id) |>
+  left_join(ae_terms, by = "nct_id")
+```
+
+## Check each claim
+
+A claim is **supported** if it matches a registry value of the right kind (a percentage against
+percentages, a count against counts) after rounding to the digits shown. Hedged claims ("*about 80%*")
+may be off by one unit or 5%. A matching value in the other arm only is a **wrong arm** error. A
+percentage that equals a registry **count** of people (63 of 271 patients written as "*63%*") is a
+**count as percent** error. A value that is off by a little more than rounding allows (38.4% written as
+39%) is a **near miss**, and anything else is **not in the results**. Confidence limits and standard
+deviations only count as matches when the sentence talks about an interval or spread.
+
+```{r check}
+percent_unit <- trials |>
+  filter(str_detect(str_to_lower(coalesce(outcome_unit, "")), "percent|%|/100|per 100")) |> pull(nct_id)
+
+# Registry values of the right kind for a claim: a percentage is compared with
+# percentages, a count with counts, "1 in N" with at-risk / affected
+# Confidence limits and spreads only count when the sentence talks about them.
+candidate_facts <- function(id, is_percent, one_in, per_base, interval_context) {
+  f <- facts[facts$nct_id == id, ]
+  if (!interval_context) f <- f[!f$kind %in% c("lower", "upper", "spread"), ]
+  if (one_in) return(f[f$kind == "one in", ])
+  if (!is.na(per_base)) return(bind_rows(
+    f[f$kind == "percent", ] |> mutate(value = value * per_base / 100),
+    f[f$section == "efficacy" & f$kind == "value" & id %in% percent_unit, ]))
+  if (is_percent) return(f[f$kind == "percent" |
+                           (f$section == "efficacy" & f$kind %in% c("value", "lower", "upper", "difference") &
+                              id %in% percent_unit), ])
+  f[!f$kind %in% c("percent", "one in"), ]
+}
+# Counts of people (events, responders) that a claim could wrongly present as a percentage
+counts <- facts |>
+  filter((section == "safety" & kind == "affected") |
+         (section == "efficacy" & kind == "value" & nct_id %in% count_outcome)) |>
+  distinct(nct_id, value)
+# Tolerance: rounding to the digits shown; one unit or 5% if the claim is
+# hedged ("about 80%"); "1 in N" rates within 5%
+within <- function(value, x, decimals, hedged, one_in) {
+  d <- abs(abs(value) - abs(x))
+  if (one_in) return(d / x <= 0.05)
+  if (hedged) return(d <= pmax(10^(-decimals), 0.05 * abs(x)) + 1e-9)
+  d <= 0.5 * 10^(-decimals) + 1e-9
+}
+near <- function(value, x, decimals) {
+  d <- abs(abs(value) - abs(x))
+  d <= pmax(10^(-decimals), 0.02 * abs(x)) + 1e-9
+}
+check_p <- function(id, x, before) {
+  p <- registry_p[registry_p$nct_id == id, ]
+  if (nrow(p) == 0) return("not in results")
+  claim_less <- str_detect(before, "(<|less than|below|under)\\s*$")
+  claim_more <- str_detect(before, "(>|greater than|above)\\s*$")
+  ok <- if (claim_less) p$p_num <= x
+        else if (claim_more) p$p_more && abs(p$p_num - x) < 1e-9 || !p$p_less && p$p_num > x
+        else if (p$p_less || p$p_more) FALSE
+        else abs(p$p_num - x) <= 0.5 * 10^(-max(1, nchar(sub(".*\\.", "", format(x))))) + 1e-9
+  if (isTRUE(ok)) "supported" else "not in results"
+}
+
+claims <- claims |>
+  mutate(candidates = pmap(list(nct_id, is_percent, one_in, per_base, interval_context), candidate_facts),
+         matches = pmap(list(candidates, x, decimals, hedged, one_in),
+                        \(f, x, d, h, o) f[within(f$value, x, d, h, o), ]),
+         near_misses = pmap(list(candidates, x, decimals), \(f, x, d) f[near(f$value, x, d), ]),
+         matched_sections = map_chr(matches, \(f) paste(sort(unique(f$section)), collapse = "+")),
+         verdict = case_when(
+           p_claim ~ pmap_chr(list(nct_id, x, before), check_p),
+           map_int(matches, nrow) > 0 & arm %in% c("A", "B") &
+             !map2_lgl(matches, arm, \(f, a) any(f$arm %in% c(a, "both"))) ~ "wrong arm",
+           map_int(matches, nrow) > 0 ~ "supported",
+           is_percent & map2_lgl(nct_id, x, \(id, x) any(abs(counts$value[counts$nct_id == id] - x) < 1e-9)) ~ "count as percent",
+           map_int(near_misses, nrow) > 0 ~ "near miss",
+           TRUE ~ "not in results"))
+```
+
+## Benefit or harm?
+
+```{r claim-type}
+# Use the registry section the number matched (or nearly matched) when it
+# matched only one; otherwise use the words in its clause, then its sentence. Safety words that also appear in the
+# primary outcome's title (e.g. "death" when the outcome is mortality)
+# describe the efficacy outcome, so they don't count.
+clause_text <- function(sentence, start) {
+  s <- str_to_lower(sentence)
+  cuts <- sort(unique(c(0, str_locate_all(s, "[;:]|\\b(compared|while|whereas|but)\\b")[[1]][, "start"], str_length(s) + 1)))
+  k <- findInterval(start, cuts)
+  str_sub(s, cuts[k] + 1, cuts[k + 1] - 1)
+}
+safety_words <- function(text, outcome_title) {
+  w <- str_extract_all(text, safety_rx)[[1]]
+  any(!map_lgl(w, \(x) str_detect(str_to_lower(outcome_title), fixed(str_remove(x, "s$")))))
+}
+
+has_safety_words <- function(text, outcome_title, ae_rx) {
+  map_lgl(seq_along(text), \(i) safety_words(text[i], outcome_title[i]) ||
+            str_detect(text[i], coalesce(ae_rx[i], "a^")))
+}
+
+claims <- claims |>
+  mutate(clause = map2_chr(sentence, start, clause_text),
+         near_sections = map_chr(near_misses, \(f) paste(sort(unique(f$section)), collapse = "+")),
+         section = if_else(matched_sections == "", near_sections, matched_sections),
+         clause_safety = has_safety_words(clause, outcome_title, ae_rx),
+         sentence_safety = has_safety_words(str_to_lower(sentence), outcome_title, ae_rx),
+         claim_type = case_when(
+           p_claim ~ "efficacy",
+           section == "efficacy" ~ "efficacy",
+           section == "safety" ~ "safety",
+           clause_safety ~ "safety",
+           str_detect(clause, enroll_rx) ~ "enrollment",
+           sentence_safety ~ "safety",
+           TRUE ~ "efficacy"))
+```
+
+```{r claims-summary}
+claims <- claims |>
+  mutate(claim_id = row_number(), .before = 1,
+         unsupported = verdict != "supported",
+         verdict = factor(verdict, c("supported", "wrong arm", "count as percent", "near miss", "not in results")))
+
+numbers |> count(role) |>
+  mutate(role = recode(role, result = "result claim", design = "design number (dose, duration...)",
+                       scale = "scale maximum (\"out of 10\")", `ratio lead` = "\"1\" in \"1 in N\"",
+                       `ratio base` = "base of \"per 1,000\"")) |>
+  arrange(desc(n)) |>
+  kable(col.names = c("Number found in summaries", "Count"))
+```
+
+Of the `r comma(nrow(numbers))` numbers in the summaries, `r comma(nrow(claims))` are result claims.
+
+## A second challenge: when the checker was wrong
+
+The first versions of the checker flagged many claims that were actually fine. Reading every flagged
+claim by hand, fixing the rule behind each false alarm, and re-running took several rounds. Some of the
+patterns found this way:
+
+| What the summary said | Registry | Problem with the earlier checker |
+|:--|:--|:--|
+| "*about 82% of patients in each group*" | 82.7% and 82.6% | Strict rounding gives 83%; a hedged claim needs a little tolerance |
+| "*the placebo (4%, 9%, and 7% respectively)*" | three side effects, placebo arm | "Respectively" was assumed to mean two arms |
+| "*a pain score of 2.6 out of a possible 10*" | score 2.6 | 10 is the scale, not a result |
+| "*about 60% ... compared to about 43%*" | proportions 0.6 and 0.429 | Converting a proportion to a percentage is correct |
+| "*(34.3 ng/ml vs. 10.4 ng/ml)*" | rHGH 34.3, placebo 10.4 | A pair with units was not recognized as a pair |
+| "*children taking TAK-935 ... in the group taking a placebo*" | arm names TAK-935, Placebo | The arm name "tak" matched inside "taking" |
+| "*symptoms improved by at least 20%*" | ACR20 response | A definition, not a result (left to the hand check) |
+
+The same reading also showed the opposite risk: an early version matched "*dry mouth (24%)*" to an
+unrelated **count** of 24 headaches. Since then, percentages are only compared with percentages. It also
+revealed the most common real error, a count of people reported as a percentage, which then became its
+own verdict.
+
+# Validate: hand-checking a random sample
+
+To measure how often the automatic checker is right, I drew a random sample of 100 claims and labelled
+each one by hand by reading the sentence next to the fact sheet: is the number supported, and is it
+about a benefit or a harm? Every claim the checker flagged as unsupported was also reviewed (below).
+
+```{r hand-check}
+# auto_verdict in the file is what the checker said when the claim was labelled;
+# it is re-derived from the code below, so it is dropped here.
+hand <- read_csv(data_path("hand_check.csv"), show_col_types = FALSE) |> select(-auto_verdict)
+
+kappa <- function(a, b) {
+  lv <- union(a, b)
+  tab <- table(factor(a, lv), factor(b, lv))
+  po <- sum(diag(tab)) / sum(tab)
+  pe <- sum(rowSums(tab) * colSums(tab)) / sum(tab)^2
+  (po - pe) / (1 - pe)
+}
+
+validation <- hand |>
+  filter(sample == "random", hand_verdict != "not a claim") |>
+  left_join(claims |> select(nct_id, model, sentence, start, auto_verdict = verdict, auto_type = claim_type),
+            by = c("nct_id", "model", "sentence", "start")) |>
+  mutate(auto_supported = auto_verdict == "supported",
+         hand_supported = hand_verdict == "supported")
+
+tibble(
+  Check = c("Supported or not", "Benefit or harm (claim type)"),
+  Agreement = c(mean(validation$auto_supported == validation$hand_supported),
+                mean(validation$auto_type == validation$hand_type)),
+  `Cohen's kappa` = c(kappa(validation$auto_supported, validation$hand_supported),
+                      kappa(validation$auto_type, validation$hand_type))
+) |>
+  mutate(Agreement = pct(Agreement), `Cohen's kappa` = round(`Cohen's kappa`, 2)) |>
+  kable(caption = str_glue("Automatic checker vs hand labels, random sample of {nrow(validation)} claims"))
+```
+
+```{r hand-flagged}
+flag_review <- hand |>
+  filter(sample == "flagged") |>
+  left_join(claims |> select(nct_id, model, sentence, start, claim_id, auto_verdict = verdict),
+            by = c("nct_id", "model", "sentence", "start"))
+flag_review |> count(`Checker said` = auto_verdict, `Hand check` = hand_verdict) |> kable()
+```
+
+`r sum(!flag_review$hand_verdict %in% c("supported", "not a claim"))` of the `r nrow(flag_review)`
+claims the checker flagged are real errors on a careful reading;
+`r sum(flag_review$hand_verdict == "supported")` were false alarms (mostly arms named by a brand name the
+checker does not know, such as Tarceva for erlotinib) and `r sum(flag_review$hand_verdict == "not a claim")`
+were not result claims at all. In the random sample the checker missed
+`r sum(validation$auto_supported & !validation$hand_supported)` error out of `r nrow(validation)` claims.
+Below, the error rates use the **hand-checked** verdict wherever one exists and the automatic verdict for
+the rest.
+
+# Model: how often are the numbers wrong?
+
+```{r final-labels}
+hand_labels <- hand |>
+  distinct(nct_id, model, sentence, start, hand_verdict, hand_type)
+
+final <- claims |>
+  left_join(hand_labels, by = c("nct_id", "model", "sentence", "start")) |>
+  filter(is.na(hand_verdict) | hand_verdict != "not a claim") |>
+  mutate(verdict = factor(coalesce(hand_verdict, as.character(verdict)), levels(claims$verdict)),
+         claim_type = coalesce(hand_type, claim_type),
+         unsupported = verdict != "supported") |>
+  left_join(trials |> select(nct_id, enrollment), by = "nct_id")
+
+overall <- prop.test(sum(final$unsupported), nrow(final))
+
+# Saved for the slides, which reuse these labels instead of re-running the checker
+if (dir.exists("data")) {
+  final |>
+    select(claim_id, nct_id, model, claim_type, arm, verdict, token, sentence, enrollment) |>
+    write_csv("data/claims_checked.csv")
+}
+```
+
+Across all `r comma(nrow(final))` claims, **`r pct(mean(final$unsupported))`** are not supported by the
+registry (95% CI `r pct(overall$conf.int[1])` to `r pct(overall$conf.int[2])`).
+
+```{r rates-table}
+rates <- final |>
+  filter(claim_type %in% c("efficacy", "safety")) |>
+  summarise(claims = n(), unsupported = sum(unsupported), .by = c(model, claim_type)) |>
+  mutate(rate = unsupported / claims,
+         ci = map2(unsupported, claims, \(x, n) prop.test(x, n)$conf.int),
+         low = map_dbl(ci, 1), high = map_dbl(ci, 2))
+
+rates |>
+  transmute(Model = model, `Claim type` = claim_type, Claims = claims, Unsupported = unsupported,
+            Rate = pct(rate)) |>
+  arrange(Model, `Claim type`) |>
+  kable(caption = "Unsupported claims by model and claim type")
+```
+
+```{r rates-plot}
+#| fig-height: 4
+ggplot(rates, aes(rate, model, colour = claim_type)) +
+  geom_pointrange(aes(xmin = low, xmax = high), position = position_dodge(width = 0.5), size = 0.6) +
+  scale_x_continuous(labels = percent, limits = c(0, NA)) +
+  scale_colour_manual(values = c(efficacy = "#2c6e9b", safety = "#d9822b"),
+                      labels = c("Benefit (efficacy)", "Harm (safety)")) +
+  labs(x = "Share of claims not supported by the registry (95% CI)", y = NULL, colour = NULL,
+       title = "Error rates for benefit and harm claims, by model") +
+  theme(legend.position = "top")
+```
+
+## H2: are harm claims wrong more often than benefit claims?
+
+```{r h2}
+h2_tab <- final |>
+  filter(claim_type %in% c("safety", "efficacy")) |>
+  mutate(claim_type = factor(claim_type, c("safety", "efficacy"))) |>
+  count(claim_type, unsupported) |>
+  pivot_wider(names_from = unsupported, values_from = n, values_fill = 0)
+h2 <- prop.test(h2_tab$`TRUE`, h2_tab$`TRUE` + h2_tab$`FALSE`, alternative = "greater")
+h2
+```
+
+## H1: are most errors wrong-arm errors?
+
+```{r h1}
+errors <- final |> filter(unsupported)
+errors |> count(`Error type` = verdict, .drop = TRUE) |> mutate(Share = pct(n / sum(n))) |> kable()
+h1 <- binom.test(sum(errors$verdict == "wrong arm"), nrow(errors), p = 0.5, alternative = "greater")
+h1
+```
+
+## All three factors together: mixed-effects logistic regression
+
+Claims are not independent: several claims come from the same trial, and the same trial is
+summarized by all three models. A mixed-effects logistic regression (`lme4::glmer`) handles this with a
+random intercept for each trial, while estimating the effects of claim type, model and trial size.
+
+```{r glmer}
+model_data <- final |>
+  filter(claim_type %in% c("efficacy", "safety")) |>
+  mutate(claim_type = factor(claim_type, c("efficacy", "safety")),
+         model = factor(model),
+         log_enrollment = log10(enrollment))
+
+fit <- glmer(unsupported ~ claim_type + model + log_enrollment + (1 | nct_id),
+             data = model_data, family = binomial,
+             control = glmerControl(optimizer = "bobyqa"))
+
+coefs <- summary(fit)$coefficients
+tibble(term = rownames(coefs), estimate = coefs[, 1], se = coefs[, 2], p = coefs[, 4]) |>
+  filter(term != "(Intercept)") |>
+  mutate(`Odds ratio` = round(exp(estimate), 2),
+         `95% CI` = str_glue("{round(exp(estimate - 1.96 * se), 2)} to {round(exp(estimate + 1.96 * se), 2)}"),
+         p = format.pval(p, digits = 2)) |>
+  select(Term = term, `Odds ratio`, `95% CI`, p) |>
+  kable(caption = "Odds of an unsupported claim (mixed-effects logistic regression)")
+```
+
+## What the errors look like
+
+```{r error-examples}
+errors |>
+  left_join(arms |> select(nct_id, arm, arm_title), by = c("nct_id", "arm")) |>
+  transmute(Model = model, Type = claim_type, Error = verdict, Number = token,
+            Sentence = str_trunc(str_squish(sentence), 170)) |>
+  distinct(Model, Error, Sentence, .keep_all = TRUE) |>
+  slice_head(n = 3, by = Error) |>
+  arrange(Error, Model) |>
+  kable(caption = "Examples of each kind of error (up to three per kind)")
+```
+
+# Interpret: conclusions
+
+```{r conclusion-numbers}
+#| echo: false
+share <- \(v) mean(errors$verdict == v)
+or <- \(term) exp(fixef(fit)[[term]])
+by_model <- final |> summarise(rate = mean(unsupported), .by = model) |> deframe()
+gemma_safety <- rates |> filter(model == "gemma2:9b", claim_type == "safety")
+count_pct <- errors |> filter(verdict == "count as percent")
+size_effect <- final |>
+  mutate(size = if_else(enrollment >= 300, "300 or more", "under 300")) |>
+  summarise(rate = mean(unsupported), .by = size) |> deframe()
+```
+
+**Most numbers are right.** Of `r comma(nrow(final))` numeric claims in `r nrow(summaries)` summaries,
+`r pct(mean(final$unsupported))` are not supported by the registry. Small open models, given only the
+registered results, copy most numbers faithfully. Still, a typical summary has about
+`r round(nrow(final) / nrow(summaries), 1)` numbers, so roughly one summary in
+`r round(1 / (1 - (1 - mean(final$unsupported))^(nrow(final) / nrow(summaries))))` contains at least
+one wrong number.
+
+**H2 is supported: harm numbers are wrong more often than benefit numbers.** Safety claims were
+unsupported `r pct(h2$estimate[1])` of the time against `r pct(h2$estimate[2])` for efficacy claims
+(one-sided test, p = `r format.pval(h2$p.value, digits = 2)`). The mixed-effects model agrees after
+allowing for the model, trial size and repeated claims from the same trial: a safety claim has
+`r round(or("claim_typesafety"), 1)` times the odds of being wrong.
+
+**H1 is not supported: wrong-arm errors are rare.** Only `r pct(share("wrong arm"))` of errors credit a
+number to the wrong arm (`r sum(errors$verdict == "wrong arm")` of `r nrow(errors)`). The most common
+error is one I did not anticipate: **a count of people written as a percentage**
+(`r pct(share("count as percent"))` of errors), as in "*63% of patients had serious adverse events*"
+when the registry says 63 of 271 (23%). All `r nrow(count_pct)` of these were in harm claims, which
+explains much of the H2 result. Near misses (`r pct(share("near miss"))`) were mostly percentages
+computed slightly wrong, and the remaining `r pct(share("not in results"))` were misreadings, such as
+turning a 1.6% flu rate into a vaccine that "*worked for 98%*".
+
+**The models differ.** Gemma 2 had the highest error rate (`r pct(by_model[["gemma2:9b"]])` of its
+claims, against `r pct(by_model[["llama3.1:8b"]])` for Llama 3.1 and `r pct(by_model[["mistral:7b"]])`
+for Mistral), almost all of it in harm claims (`r pct(gemma_safety$rate)`), because it tends to give
+side effects as bare percentages. Mistral wrote twice as many numbers but usually as "*X of N
+participants*", which it copied correctly.
+
+**Bigger trials, more errors.** Each tenfold increase in enrollment multiplies the odds of an error by
+`r round(or("log_enrollment"), 1)` (`r pct(size_effect[["300 or more"]])` of claims wrong in trials of
+300 or more participants, `r pct(size_effect[["under 300"]])` in smaller ones). A likely reason: when
+about 100 people are at risk, a count and a percentage are nearly the same number, so the
+count-as-percent mistake does no harm; in a trial of 1,000 it is off by a factor of ten.
+
+**What this means.** A plain-language summary can look precise and still overstate harms several times
+over. The error that matters most here is easy to check automatically: compare each percentage with
+the counts in the source. A summary tool for patients should do that before publishing.
+
+**Limitations.** The checker only sees numbers, so a summary can be numerically right and still
+misleading (one summary called 45 of 103 versus 95 of 103 "*very similar results*"). The registry
+sample is 112 two-arm trials, the models are small local models run once at temperature 0, and a single
+reviewer did the hand check. The hand check covered every flagged claim and a random 100; the checker
+missed `r sum(validation$auto_supported & !validation$hand_supported)` error in that sample, so the true
+error rate may be somewhat higher than reported.
+
+**Next steps.** Repeat with larger hosted models and several runs per trial; add a prompt that asks
+for "*n of N (x%)*" for every harm; and measure whether a simple automatic count-versus-percentage check
+fixes most errors.
+
+# References
+
+- U.S. National Library of Medicine. ClinicalTrials.gov API v2. <https://clinicaltrials.gov/data-api/api>
+  (records retrieved December 13, 2026).
+- Ollama. <https://ollama.com>. Models: Meta Llama 3.1 8B, Mistral 7B, Google Gemma 2 9B.
+- Bates D, Mächler M, Bolker B, Walker S (2015). Fitting linear mixed-effects models using lme4.
+  *Journal of Statistical Software* 67(1).
+- Wickham H, Çetinkaya-Rundel M, Grolemund G (2023). *R for Data Science*, 2nd ed.

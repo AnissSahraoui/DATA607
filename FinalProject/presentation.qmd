@@ -1,0 +1,231 @@
+---
+title: "Do AI Summaries of Clinical Trials Get the Numbers Right?"
+subtitle: "Checking 1,800 numbers against ClinicalTrials.gov"
+author: "Aniss Sahraoui"
+date: last-modified
+date-format: "MMMM YYYY"
+institute: "DATA 607 · Final Project"
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    transition: fade
+    embed-resources: true
+    footer: "Aniss Sahraoui · DATA 607 Final Project"
+    code-overflow: wrap
+    css: style.css
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+library(tidyverse)
+library(scales)
+library(knitr)
+library(lme4)
+
+github_data <- "https://raw.githubusercontent.com/AnissSahraoui/DATA607/main/FinalProject/data/"
+data_path <- function(file) {
+  local <- file.path("data", file)
+  if (file.exists(local)) local else paste0(github_data, file)
+}
+pct <- label_percent(accuracy = 0.1)
+theme_set(theme_minimal(base_size = 18))
+
+# Final claim labels saved by the report (hand-checked where a hand label exists)
+claims <- read_csv(data_path("claims_checked.csv"), show_col_types = FALSE) |>
+  mutate(unsupported = verdict != "supported")
+hand <- read_csv(data_path("hand_check.csv"), show_col_types = FALSE)
+sample400 <- read_csv(data_path("trials_sample.csv"), show_col_types = FALSE)
+summaries <- read_csv(data_path("summaries.csv"), show_col_types = FALSE)
+
+cohort <- filter(sample400, allocation == "RANDOMIZED", n_arms == 2)
+errors <- filter(claims, unsupported)
+two_types <- filter(claims, claim_type %in% c("efficacy", "safety"))
+type_rates <- two_types |> summarise(rate = mean(unsupported), .by = claim_type) |> deframe()
+h2 <- with(two_types |> mutate(claim_type = factor(claim_type, c("safety", "efficacy"))),
+           prop.test(tapply(unsupported, claim_type, sum), tapply(unsupported, claim_type, length),
+                     alternative = "greater"))
+share <- \(v) mean(errors$verdict == v)
+
+fit <- glmer(unsupported ~ claim_type + model + log10(enrollment) + (1 | nct_id),
+             data = two_types, family = binomial, control = glmerControl(optimizer = "bobyqa"))
+or <- \(term) exp(fixef(fit)[[term]])
+
+validation <- hand |>
+  filter(sample == "random", hand_verdict != "not a claim") |>
+  mutate(auto = auto_verdict == "supported", by_hand = hand_verdict == "supported")
+kappa <- function(a, b) {
+  tab <- table(factor(a, c(TRUE, FALSE)), factor(b, c(TRUE, FALSE)))
+  po <- sum(diag(tab)) / sum(tab); pe <- sum(rowSums(tab) * colSums(tab)) / sum(tab)^2
+  (po - pe) / (1 - pe)
+}
+```
+
+## Why check the numbers? {.smaller}
+
+:::: {.columns}
+::: {.column width="55%"}
+- AI tools now write **plain-language summaries** of medical research for patients.
+- A summary that says *9%* when the trial found *19%*, or gives one group's result to the other,
+  misleads exactly the readers who cannot check.
+- **ClinicalTrials.gov** posts trial results as structured data, so every number in a summary
+  can be checked automatically.
+:::
+
+::: {.column width="45%"}
+**Hypotheses**
+
+**H1** Most wrong numbers are given to the **wrong arm** (treatment vs placebo).
+
+**H2** Numbers about **harms** (side effects) are wrong more often than numbers about **benefits**.
+:::
+::::
+
+## Data and workflow {.smaller}
+
+| Step | Source / tool | Result |
+|:--|:--|:--|
+| **Obtain** | Random sample of 400 trials (CSV) | `r nrow(cohort)` randomized two-arm trials |
+| **Obtain** | ClinicalTrials.gov API v2 (nested JSON) | full registered results |
+| **Scrub** | flatten JSON → tidy tables → fact sheet | `r n_distinct(summaries$nct_id)` trials kept |
+| **Obtain** | 3 local models through the Ollama REST API | `r nrow(summaries)` summaries |
+| **Scrub** | regex extracts every number, finds its arm | `r comma(nrow(claims))` numeric claims |
+| **Model** | match to registry; hand check; mixed-effects logistic regression | error rates |
+
+Models: **Llama 3.1 8B** (Meta), **Mistral 7B** (Mistral AI), **Gemma 2 9B** (Google), all run with
+temperature 0. Each model saw only the trial's registered results.
+
+## Challenge 1: the registry lists the arms in different orders {.smaller}
+
+In one trial the outcome section lists the groups as *Pegfilgrastim, Placebo* and the side-effect section
+as *Placebo, Pegfilgrastim*.
+
+- Joining by position would credit every benefit number to the wrong arm, creating the very
+  "wrong arm" errors H1 is about.
+- **Fix:** match groups across sections by the words in their titles; drop a trial when the
+  match is ambiguous rather than guess.
+
+> `r nrow(cohort)` trials → `r n_distinct(summaries$nct_id)` trials with matched arms and complete results
+
+## Challenge 2: teaching a regex to read {.smaller}
+
+The first checker raised many **false alarms**. I read every flagged claim, fixed the rule behind each
+false alarm, and re-ran it. This took several rounds.
+
+| Summary said | Why the checker was wrong |
+|:--|:--|
+| "*about 82%*" (registry 82.7%) | hedged numbers need a tolerance |
+| "*(34.3 ng/ml vs. 10.4 ng/ml)*" | a pair with units is still a pair |
+| "*children **tak**ing TAK-935*" | arm name matched inside another word |
+| "*a score of 2.6 out of a possible 10*" | 10 is the scale, not a result |
+
+**Validation:** on a random sample of `r nrow(validation)` claims, the checker agreed with my hand
+labels `r pct(mean(validation$auto == validation$by_hand))` of the time (Cohen's kappa
+`r round(kappa(validation$auto, validation$by_hand), 2)`).
+
+## Most numbers are right, but not all {.smaller}
+
+```{r rates}
+#| fig-width: 10
+#| fig-height: 4.6
+rates <- two_types |>
+  summarise(claims = n(), wrong = sum(unsupported), .by = c(model, claim_type)) |>
+  mutate(rate = wrong / claims,
+         ci = map2(wrong, claims, \(x, n) prop.test(x, n)$conf.int),
+         low = map_dbl(ci, 1), high = map_dbl(ci, 2))
+ggplot(rates, aes(rate, model, colour = claim_type)) +
+  geom_pointrange(aes(xmin = low, xmax = high), position = position_dodge(width = 0.5), size = 0.9,
+                  linewidth = 1.2) +
+  scale_x_continuous(labels = percent, limits = c(0, NA)) +
+  scale_colour_manual(values = c(efficacy = "#2c6e9b", safety = "#d9822b"),
+                      labels = c("Benefit (efficacy)", "Harm (safety)")) +
+  labs(x = "Share of claims not supported by the registry (95% CI)", y = NULL, colour = NULL) +
+  theme(legend.position = "top")
+```
+
+Overall **`r pct(mean(claims$unsupported))`** of `r comma(nrow(claims))` claims are unsupported, about
+one summary in `r round(1 / (1 - (1 - mean(claims$unsupported))^(nrow(claims) / nrow(summaries))))`.
+
+## H2 supported: harm numbers are wrong more often {.smaller}
+
+:::: {.columns}
+::: {.column width="50%"}
+| Claim type | Unsupported |
+|:--|--:|
+| Benefit (efficacy) | `r pct(type_rates[["efficacy"]])` |
+| Harm (safety) | `r pct(type_rates[["safety"]])` |
+
+Two-proportion test, one-sided: p = `r format.pval(h2$p.value, digits = 2)`
+:::
+
+::: {.column width="50%"}
+**Mixed-effects logistic regression** (random intercept per trial):
+
+- harm claim: odds × **`r sprintf("%.1f", or("claim_typesafety"))`**
+- 10× larger trial: odds × **`r sprintf("%.1f", or("log10(enrollment)"))`**
+- Llama and Mistral: odds × `r sprintf("%.2f", or("modelllama3.1:8b"))` and `r sprintf("%.2f", or("modelmistral:7b"))`
+  compared with Gemma 2
+:::
+::::
+
+## H1 rejected: the real error is counts written as percentages {.smaller}
+
+```{r error-types}
+#| fig-width: 10
+#| fig-height: 3.4
+errors |>
+  count(verdict) |>
+  mutate(verdict = fct_reorder(verdict, n), share = n / sum(n)) |>
+  ggplot(aes(share, verdict)) +
+  geom_col(fill = "#2c6e9b", width = 0.65) +
+  geom_text(aes(label = str_glue("{n}  ({percent(share, 1)})")), hjust = -0.1, size = 6) +
+  scale_x_continuous(labels = percent, limits = c(0, 0.62)) +
+  labs(x = str_glue("Share of the {nrow(errors)} wrong numbers"), y = NULL)
+```
+
+> *"63% of patients taking TAS-102 experienced serious adverse events"* (registry: **63 of 271**, 23%)
+
+All `r sum(errors$verdict == "count as percent")` count-as-percent errors were about harms.
+
+## Why bigger trials have more errors {.smaller}
+
+```{r size}
+#| fig-width: 10
+#| fig-height: 4
+claims |>
+  mutate(size = cut(enrollment, c(0, 100, 300, 1000, Inf),
+                    labels = c("under 100", "100–299", "300–999", "1,000+"), right = FALSE)) |>
+  summarise(rate = mean(unsupported), n = n(), .by = size) |>
+  ggplot(aes(size, rate)) +
+  geom_col(fill = "#d9822b", width = 0.6) +
+  geom_text(aes(label = percent(rate, 0.1)), vjust = -0.4, size = 6) +
+  scale_y_continuous(labels = percent, expand = expansion(mult = c(0, 0.15))) +
+  labs(x = "Participants in the trial", y = "Claims unsupported")
+```
+
+With about 100 people at risk, "*28 people*" and "*28%*" are nearly the same. In a trial of 1,000, the same
+slip is off by a factor of ten.
+
+## Conclusions {.smaller}
+
+- Small open models copy **most** numbers correctly: `r pct(1 - mean(claims$unsupported))` of claims
+  match the registry.
+- **H2 supported:** harm numbers are wrong about `r round(type_rates[["safety"]] / type_rates[["efficacy"]], 1)`
+  times as often as benefit numbers.
+- **H1 rejected:** only `r pct(share("wrong arm"))` of errors are wrong-arm errors. The main error,
+  `r pct(share("count as percent"))` of the total, is a **count written as a percentage**, which overstates harms.
+- Models differ: Gemma 2 made the most errors, nearly all in harm claims, because it gave side effects
+  as bare percentages.
+- **Takeaway:** a simple automatic check (does this percentage equal a raw count in the source?) would
+  catch the most common and most misleading error before a summary reaches patients.
+
+*Limitations: numbers only, not wording; 112 trials; small models run once; one hand reviewer.*
+
+## Thank you {.center}
+
+Report, code and data:
+
+[github.com/AnissSahraoui/DATA607/tree/main/FinalProject](https://github.com/AnissSahraoui/DATA607/tree/main/FinalProject)
